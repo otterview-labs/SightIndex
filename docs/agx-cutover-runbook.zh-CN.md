@@ -7,7 +7,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 目标机 | `192.168.33.140`（AGX Orin，Ubuntu 22.04.5 LTS，aarch64） |
+| 目标机 | AGX Orin（Ubuntu 22.04.5 LTS，aarch64）。将 `AGX_HOST` 设为目标机的 SSH 主机名 |
 | 旧树（**回滚点**） | `/data/SightIndex`，git `fd163a3` + 35 个未提交改动 |
 | 新树 | `/data/SightIndex-next` |
 | 监听 | `0.0.0.0:8021`，**没有反向代理**，用户直连这个端口 |
@@ -28,7 +28,7 @@
 需要在机器上以 root 执行。带 Basic Auth 的接口用 `.env` 里的凭据生成一个临时 netrc，凭据值不出这台机器：
 
 ```bash
-ssh root@192.168.33.140 'bash -s' <<'EOF'
+ssh "root@${AGX_HOST:?请设置 AGX_HOST}" 'bash -s' <<'EOF'
 cd /data/SightIndex
 umask 077
 U=$(grep -m1 '^APP_BASIC_AUTH_USERNAME=' .env | cut -d= -f2-)
@@ -263,7 +263,7 @@ DROP INDEX IF EXISTS ux_vector_index_jobs_target_object;
 | 检查 | 基线 | 切换后 | 判定 |
 | --- | --- | --- | --- |
 | unit | active / enabled | active / enabled，**Restart=0** | ✓ |
-| `/health` | ok | ok（外网口 `192.168.33.140:8021` 也 200） | ✓ |
+| `/health` | ok | ok（从另一台机器访问目标机的 8021 端口也返回 200） | ✓ |
 | API 路径数 | 54 | 69 | ✓ |
 | running 流 | 2 | 2（自动接流生效） | ✓ |
 | 表 / 列 | 11 / 136 | 14 / 179 | ✓ |

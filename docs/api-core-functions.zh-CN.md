@@ -41,7 +41,7 @@
 | 项目 | 约定 |
 | --- | --- |
 | Base URL | 使用管理员提供、调用方网络实际可达的服务地址 |
-| 北京内网部署地址 | `http://192.168.1.40:18030`；不代表公网可达 |
+| 本机容器部署示例 | `http://127.0.0.1:18030` |
 | API 路径 | 以 `/api` 开头 |
 | 图片／视频资源 | 返回 `/data/...` 相对路径，与 Base URL 拼接 |
 | 健康检查 | `GET /health`，不要求认证 |
@@ -56,7 +56,7 @@
 示例命令在 Bash／Zsh 中执行。先填写地址，再交互输入凭据：
 
 ```bash
-export SI_BASE_URL='http://192.168.1.40:18030'
+export SI_BASE_URL="${SI_BASE_URL:-http://127.0.0.1:18030}"
 printf 'SightIndex 用户名：'
 read -r SI_USER
 printf 'SightIndex 密码：'
