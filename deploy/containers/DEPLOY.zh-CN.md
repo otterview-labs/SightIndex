@@ -40,8 +40,7 @@ bash /data/sightindex-bj-test/deploy.sh \
 | API | 宿主机 `127.0.0.1:18030`;远程走 SSH 转发或既有 FRP 中继 |
 | 凭据 | SSH 与 API Basic Auth 密码只保存在宿主机私密配置与运维笔记中,不写入本文件 |
 
-北京实例(2026-09 现状):SSH 经 FRP 入口登录,公网中继由 `frpc-110` 提供;
-入口与中继地址、账号均保存在实例私密运维笔记中,不写入仓库。
+如需通过 SSH 或 FRP 访问，请向管理员获取当前实例的连接信息。
 完整栈使用 `.env.semantic-search-v1`(含语义检索与 Qwen 嵌入配置)。
 
 ## 发新版本
