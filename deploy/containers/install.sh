@@ -41,8 +41,8 @@
 #   bash deploy/containers/install.sh                                       # online, CN mirrors
 #   bash deploy/containers/install.sh --stacks "base reid"                  # GPU machine
 #   bash deploy/containers/install.sh --stacks "base reid embedding semantic" --offline bundle.tar
-#   bash deploy/containers/install.sh --offline bundle.tar --embedding-url http://10.0.0.5:18032
-#   bash deploy/containers/install.sh --vlm-url http://10.0.0.5:11434/v1 --vlm-model qwen3-vl:4b
+#   bash deploy/containers/install.sh --offline bundle.tar --embedding-url "http://${MODEL_HOST:?Set MODEL_HOST}:18032"
+#   bash deploy/containers/install.sh --vlm-url "http://${MODEL_HOST:?Set MODEL_HOST}:11434/v1" --vlm-model qwen3-vl:4b
 
 set -euo pipefail
 
