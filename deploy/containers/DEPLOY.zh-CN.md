@@ -42,12 +42,11 @@ bash /data/sightindex-bj-test/deploy.sh \
 | API | 宿主机 `127.0.0.1:18030`;远程走 SSH 转发或既有 FRP 中继 |
 | 凭据 | SSH 与 API Basic Auth 密码只保存在宿主机私密配置与运维笔记中,不写入本文件 |
 
-北京实例(2026-10 现状):SSH 经 FRP 入口登录,公网中继由 `frpc-110` 提供;
-入口与中继地址、账号均保存在实例私密运维笔记中,不写入仓库。
+如需通过 SSH 或 FRP 访问，请向管理员获取当前实例的连接信息。
 2026-10-08 起运行 base+reid+embedding+semantic+vlm(release
 `20261008-123219-c939ba5`,镜像仍为 `sightindex:20261007-223328-a2b530d`),
 96 个存量裁剪已重建语义索引并完成属性解析。vlm 栈接宿主机 Ollama
-(已升级 0.40.1;`OLLAMA_HOST=0.0.0.0`,`VLM_BASE_URL=http://172.20.0.1:11434/v1`,
+(已升级 0.40.1;`OLLAMA_HOST=0.0.0.0`,VLM 端点使用宿主机的 Docker 网关,
 `VLM_MODEL=qwen2.5vl:3b`,模型用 ModelScope GGUF 目录导入)。回退 = 删 `.env`
 中 `QWEN_*`/`SEMANTIC_*`/`VLM_*` 键后 `manage.sh up base reid`。
 
@@ -131,7 +130,7 @@ curl http://<api>/api/search/semantic/status -u sightindex:<密码>   # 看 inde
   `VLM_API_KEY`,vLLM 按需设置
 - Ollama 默认只听 `127.0.0.1:11434`,容器内访问不到:改
   `systemctl edit ollama` 加 `Environment="OLLAMA_HOST=0.0.0.0"` 后重启,
-  `VLM_BASE_URL` 填宿主机在 docker 网络的网关地址(如 `http://172.20.0.1:11434/v1`)
+  `VLM_BASE_URL` 使用容器可达的宿主机网关，URL 格式为 `http://<网关地址>:11434/v1`
 - 分析在后台 worker 进行(每分钟 reconcile 一次未分析裁剪),ingest 不受阻塞;
   存量裁剪可 `POST /api/attributes/person-crops/backfill` 立即入队,
   `GET /api/attributes/jobs` 看进度(`pending_crops` 归零即完成)

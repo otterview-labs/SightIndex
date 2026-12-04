@@ -23,7 +23,7 @@ ByteTrack 与高帧率计数线还没动手**。
 
 ### 1.1 根因 1 的真相：线上删人的是置信度门槛，不是贴边规则
 
-这一条最初推错了，2026-10-16 在 `192.168.33.140` 上实测后修正。
+这一条最初推错了，2026-10-16 在 AGX 目标机上实测后修正。
 
 **线上跑的构建根本没有贴边规则。** `/data/SightIndex` 的 git HEAD 是 `fd163a3`（2026-05-21），
 它的 `_is_quality_detection(self, detection)` 只做三件事，签名里连 `frame_width / frame_height` 都没有：
@@ -123,7 +123,7 @@ OLD  crop filter       detections kept per frame: 0  crossings counted: 0
 NEW  tracking filter   detections kept per frame: 1  crossings counted: 1
 ```
 
-**线上真实数据**（AGX `192.168.33.140`，2026-10-16）：把 50 帧真实画面按线上同参数重跑探测器，
+**线上真实数据**（AGX 目标机，2026-10-16）：把 50 帧真实画面按线上同参数重跑探测器，
 再分别套用两套规则，用 `tracking_min_confidence` 扫了两个取值：
 
 ```text
@@ -366,7 +366,7 @@ scripts/evaluate_line_crossing.py   (骨架，尚未落地)
 
 ## 附二：线上临时补丁（2026-10-16，止血用，与 P0-1 不是同一份实现）
 
-线上 `192.168.33.140:/data/SightIndex` 停在 `fd163a3`（05-21），**落后本仓库 29 个 commit、331 个文件**，
+目标机上的 `/data/SightIndex` 停在 `fd163a3`（05-21），**落后本仓库 29 个 commit、331 个文件**，
 而且上面还有 35 个从未提交的手工改动和一堆 `.bak-*` 文件。把 P0-1 直接搬过去不现实，所以先用一个
 最小补丁止血，等全量升级（下称 A）落地后**这份补丁要整段丢掉**。
 
