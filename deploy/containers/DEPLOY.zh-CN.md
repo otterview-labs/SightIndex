@@ -161,7 +161,7 @@ bash "$DEPLOY_ROOT/manage.sh" --env-file "$ROLLBACK_ENV" --release "$OLD_RELEASE
 ## 北京历史故障记录（2026-09，非本轮实测）
 
 以下信息保留自已有运维记录，本轮未登录该实例或复测。历史记录中的 SSH 使用 FRP 入口，
-公网中继为 `frpc-110`，完整栈使用 `.env.semantic-search-v1`；地址、账号和秘密仍只保存在
+完整栈使用 `.env.semantic-search-v1`；地址、账号和秘密仍只保存在
 实例私密运维笔记中，不写入仓库。
 
 - 2026-09-14：API、embedding、ReID 三个容器被定向删除，基础设施、镜像、卷和 Compose
