@@ -2,9 +2,23 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [First run](docs/first-run.md) | [Issues](https://github.com/otterview-labs/SightIndex/issues)
 
-SightIndex is a self-hosted visual indexing and retrieval service. It accepts images, videos, and
-RTSP/HTTP streams; extracts searchable media and person crops; and exposes the results through a
-FastAPI API and a Vue console.
+[![License](https://img.shields.io/github/license/otterview-labs/SightIndex)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/otterview-labs/SightIndex?style=flat)](https://github.com/otterview-labs/SightIndex/stargazers)
+[![Issues](https://img.shields.io/github/issues/otterview-labs/SightIndex)](https://github.com/otterview-labs/SightIndex/issues)
+
+![SightIndex console](docs/assets/sightindex-search-5090.png)
+
+SightIndex is a self-hosted visual indexing and retrieval platform. It turns images, videos, and camera streams into searchable media records, person crops, and structured evidence, then exposes the results through a FastAPI API and Vue console.
+
+Start with one image, then add structured attributes, face embeddings, Milvus, and cross-camera ReID as your workflow grows. Each result keeps source evidence for review and follow-up.
+
+### Why SightIndex
+
+- **Self-hosted**. Keep media, metadata, and models under your deployment controls with SQLite, PostgreSQL, or Milvus.
+- **Image to video**. Ingest images, videos, and RTSP/HTTP streams with source-aware playback for uploaded video.
+- **Identity candidates**. Add InsightFace face vectors and SapiensID person ReID when cross-camera candidate retrieval is needed.
+- **Explainable retrieval**. Keep structured attributes, visual semantics, and human feedback separate so false matches can be investigated.
+- **Built to extend**. FastAPI, Vue 3, and explicit deployment scripts make it practical to connect your own models and systems.
 
 Use it to organize local media, inspect detected person crops, and retrieve candidate frames for
 human review. The default setup lets you try ingestion and the console. Semantic search and

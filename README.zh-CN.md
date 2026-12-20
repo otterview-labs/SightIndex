@@ -2,8 +2,25 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [首次体验](docs/first-run.zh-CN.md) | [反馈问题](https://github.com/otterview-labs/SightIndex/issues)
 
-SightIndex 是一项可自行托管的视觉索引与检索服务。它接收图像、视频以及 RTSP/HTTP
-视频流，提取可检索的媒体内容和人员裁剪图，并通过 FastAPI API 与 Vue 控制台提供结果。
+[![License](https://img.shields.io/github/license/otterview-labs/SightIndex)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/otterview-labs/SightIndex?style=flat)](https://github.com/otterview-labs/SightIndex/stargazers)
+[![Issues](https://img.shields.io/github/issues/otterview-labs/SightIndex)](https://github.com/otterview-labs/SightIndex/issues)
+
+![SightIndex 控制台截图](docs/assets/sightindex-search-5090.png)
+
+SightIndex 是一个可自行托管的视觉索引与检索平台。它把图像、视频和摄像头流转换为可检索的媒体记录、人体裁剪图和结构化证据，再通过 FastAPI API 与 Vue 控制台提供检索结果。
+
+你可以从一张图片开始，逐步接入属性标签、人脸向量、Milvus 和跨摄像头 ReID。每个结果都保留原始证据，方便人工核对和继续追踪。
+
+### 为什么关注 SightIndex
+
+- **本地部署**：媒体、元数据和模型由部署方管理，支持 SQLite、PostgreSQL 和 Milvus。
+- **从图片到视频**：支持上传图片、视频和 RTSP/HTTP 流，并保留来源与回放位置。
+- **身份候选检索**：可选 InsightFace 人脸向量与 SapiensID 人体 ReID，结果按证据展示。
+- **可解释检索**：结构化属性、视觉语义和人工反馈分开管理，方便排查误报。
+- **开放扩展**：FastAPI、Vue 3 和清晰的部署脚本便于接入自有模型与业务系统。
+
+项目适合用作视觉检索系统的工程底座和实验平台。识别结果是候选证据，需要结合业务授权、人工复核和现场数据评估。
 
 可以用它管理本地素材、查看检测出的人员裁剪图，再检索候选画面供人工核对。默认配置可体验素材上传与控制台；语义检索和跨摄像头候选检索需要另行配置模型服务与索引。
 
@@ -31,8 +48,8 @@ SightIndex 返回排序后的证据和置信度元数据。ReID 结果只是候�
 ### 问图检索的两种模式
 
 默认配置保留“严格标签匹配”，只查已解析的标签；属性为空时不会命中。
-配置 Qwen 图文 embedding、独立 Milvus 视觉集合并回填历史索引后，可设置
-`SEMANTIC_SEARCH_ENABLED=true`，让页面默认使用“Qwen 语义候选（需核验）”。
+配置支持图文同空间的视觉 embedding、独立 Milvus 视觉集合并回填历史索引后，可设置
+`SEMANTIC_SEARCH_ENABLED=true`，让页面默认使用“视觉语义候选（需核验）”。
 该模式调用独立的 `/api/search/semantic/person-crops`，不改变原标签检索语义。
 返回的相似度不是准确率，颜色、性别等条件仍需核验，结果不用于自动关联人员身份。
 页面显示索引覆盖、属性覆盖及增量索引开关；模型或索引故障显示错误而非空匹配。
@@ -296,6 +313,7 @@ scripts/               维护、导入、模型与诊断工具
 更多参考资料：
 
 - [视觉模型 API](docs/visual-ai-apis.md)
+- [FocusAI 改造清单与验证进度](docs/FocusAI与SightIndex功能改造清单.md)
 - [跨摄像头 ReID 设计](docs/cross-camera-reid.md)
 - [ReID 操作演示与校准](docs/reid-walkthrough-calibration.md)
 - [多模态检索说明](docs/multimodal-retrieval/README.md)
