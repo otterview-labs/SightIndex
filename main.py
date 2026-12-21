@@ -116,7 +116,7 @@ def _mount_frontend(app: FastAPI) -> None:
     def missing_openai_api(missing_path: str) -> JSONResponse:
         return JSONResponse(status_code=404, content={"detail": "API endpoint not found"})
 
-    if not index_file.is_file():
+    if index_file.is_symlink() or not index_file.is_file():
         logger.warning(
             "frontend bundle missing at %s; run `npm ci && npm run build` in frontend/",
             FRONTEND_DIST,
@@ -127,23 +127,33 @@ def _mount_frontend(app: FastAPI) -> None:
             return Response(
                 status_code=503,
                 media_type="text/plain; charset=utf-8",
-                content=(
-                    "前端未构建。请在 frontend/ 执行:\n  npm ci && npm run build\n"
-                    f"期望产物: {index_file}\n"
-                ),
+                content="前端未构建。请在 frontend/ 执行:\n  npm ci && npm run build\n",
             )
 
         return
 
     assets_dir = FRONTEND_DIST / "assets"
-    if assets_dir.is_dir():
+    if not assets_dir.is_symlink() and assets_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+    # Only expose public entry files from the build. Client routes never become paths.
+    public_files = {
+        name: FRONTEND_DIST / name
+        for name in (
+            "favicon.ico",
+            "favicon.svg",
+            "favicon.png",
+            "robots.txt",
+            "apple-touch-icon.png",
+            "manifest.webmanifest",
+            "site.webmanifest",
+        )
+    }
 
     @app.get("/{spa_path:path}", include_in_schema=False)
     def spa(spa_path: str) -> FileResponse:
-        # A real file under dist (favicon, robots.txt) wins; anything else is a client route.
-        candidate = (FRONTEND_DIST / spa_path).resolve()
-        if spa_path and candidate.is_file() and candidate.is_relative_to(FRONTEND_DIST.resolve()):
+        candidate = public_files.get(spa_path)
+        if candidate is not None and not candidate.is_symlink() and candidate.is_file():
             return FileResponse(candidate)
         return FileResponse(index_file, headers=NO_CACHE_HEADERS)
 

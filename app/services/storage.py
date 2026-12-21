@@ -128,7 +128,7 @@ class StorageService:
         if not target.is_relative_to(root):
             return False
         try:
-            target.unlink(missing_ok=True)
+            target.unlink()
         except OSError:
             return False
         return True

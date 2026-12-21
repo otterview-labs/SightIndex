@@ -83,6 +83,8 @@ def test_spa_serves_index_for_client_routes(monkeypatch, tmp_path):
     (dist / "index.html").write_text("<!doctype html><div id=app></div>", encoding="utf-8")
     (dist / "assets" / "index-abc123.js").write_text("console.log(1)", encoding="utf-8")
     (dist / "favicon.ico").write_text("icon", encoding="utf-8")
+    (dist / "internal.txt").write_text("private", encoding="utf-8")
+    (dist / "robots.txt").symlink_to(dist / "internal.txt")
     monkeypatch.setattr(main, "FRONTEND_DIST", dist)
 
     with TestClient(main.create_app()) as client:
@@ -94,6 +96,8 @@ def test_spa_serves_index_for_client_routes(monkeypatch, tmp_path):
 
         # A real file under dist wins over the catch-all.
         assert client.get("/favicon.ico").text == "icon"
+        for private_file in ("/internal.txt", "/robots.txt"):
+            assert "<div id=app>" in client.get(private_file).text
         assert client.get("/assets/index-abc123.js").status_code == 200
         # The API must not be swallowed by the catch-all.
         assert client.get("/health").json() == {"status": "ok"}
@@ -108,6 +112,7 @@ def test_spa_reports_missing_build_instead_of_404(monkeypatch, tmp_path):
         response = client.get("/")
         assert response.status_code == 503
         assert "npm ci && npm run build" in response.text
+        assert str(tmp_path) not in response.text
         # The API keeps working even without a frontend bundle.
         assert client.get("/health").json() == {"status": "ok"}
 
@@ -2334,6 +2339,11 @@ def test_face_library_recognition_and_trajectory(monkeypatch, tmp_path):
 def test_face_enrollment_uses_insightface_provider(monkeypatch, tmp_path):
     monkeypatch.setenv("FACE_EMBEDDING_PROVIDER", "insightface")
     monkeypatch.setenv("FACE_INSIGHTFACE_MODEL", "buffalo_l")
+    # The fake provider needs a local pack directory, never real weights or a download.
+    model_root = tmp_path / "insightface"
+    (model_root / "models" / "buffalo_l").mkdir(parents=True)
+    monkeypatch.setenv("FACE_INSIGHTFACE_ROOT", str(model_root))
+    monkeypatch.setenv("FACE_INSIGHTFACE_ALLOW_DOWNLOAD", "false")
     # This test is about provider selection. The small-crop upscale pass is covered by
     # test_insightface_small_crop_extraction_upscales_before_embedding; switch it off here so
     # the 64x64 fixture does not pick up an "-upscaled-N.NNx" model suffix and a rescaled bbox.

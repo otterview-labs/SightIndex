@@ -125,7 +125,7 @@ def delete_image(
         )
     except MediaDeletionUnavailable as exc:
         db.rollback()
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail="Milvus 当前不可用，已中止删除") from exc
     if result is None:
         raise HTTPException(status_code=404, detail="Image not found")
     return ImageDeletionResponse(

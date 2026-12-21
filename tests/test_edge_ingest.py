@@ -144,6 +144,26 @@ def test_evidence_hash_repeat_and_private_authenticated_read(edge):
     assert conflict.status_code == 409
 
 
+def test_evidence_refuses_linked_private_storage(edge):
+    client, tmp_path, _ = edge
+    event = client.post("/api/edge/events", json=payload(), headers=auth()).json()
+    url = f"/api/edge/events/{event['id']}/evidence/frame"
+    linked = tmp_path / "unrelated"
+    linked.mkdir()
+    root = tmp_path / "data-edge-private"
+    root.mkdir(exist_ok=True)
+    (root / "edge").symlink_to(linked, target_is_directory=True)
+    body = jpeg()
+    headers = {
+        **auth(),
+        "Content-Type": "image/jpeg",
+        "X-Content-SHA256": hashlib.sha256(body).hexdigest(),
+    }
+    assert client.put(url, content=body, headers=headers).status_code == 503
+    assert not list(linked.iterdir())
+    assert client.get(url, headers=auth()).status_code == 404
+
+
 def test_search_exact_space_time_and_model_identity(edge):
     client, tmp_path, profile = edge
     for data in (

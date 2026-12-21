@@ -263,8 +263,24 @@ def _read_index(
         return ids, vectors
 
 
+_INDEX_FILES = {
+    ("mobileclip", "image"): "mobileclip-image.npz",
+    ("mobileclip", "person_crop"): "mobileclip-person_crop.npz",
+    ("reid", "person_crop"): "reid-person_crop.npz",
+    ("reid-native", "person_crop"): "reid-native-person_crop.npz",
+    ("face", "person_crop"): "face-person_crop.npz",
+}
+
+
 def index_path(root: Path, kind: str, target: str) -> Path:
-    return root / "pilot" / f"{kind}-{target}.npz"
+    filename = _INDEX_FILES.get((kind, target))
+    if filename is None:
+        raise ValueError("检索类型与图片目标不匹配")
+    directory = root / "pilot"
+    path = directory / filename
+    if directory.is_symlink() or path.is_symlink():
+        raise PilotUnavailable("实验索引目录或文件不可用")
+    return path
 
 
 def search_pilot(db: Session, settings, root: Path, payload: ImageSearchRequest, kind: str):

@@ -274,10 +274,20 @@ def test_nothing_is_destroyed_when_milvus_is_unreachable(deletion_app_with_milvu
 
     assert response.status_code == 503
     assert "Milvus" in response.json()["detail"]
+    assert "connection refused" not in response.text
     # The refusal has to happen before any row or file is touched.
     assert state.count(state.Image) == 1
     assert state.count(state.PersonCrop) == 2
     assert all(path.exists() for path in seeded.paths)
+
+
+def test_remove_data_url_reports_only_deleted_files(tmp_path):
+    from app.services.storage import StorageService
+
+    storage = StorageService(SimpleNamespace(data_dir=tmp_path))
+    (tmp_path / "example.jpg").write_bytes(b"fixture")
+    assert storage.remove_data_url("/data/example.jpg")
+    assert not storage.remove_data_url("/data/example.jpg")
 
 
 def test_vectors_are_deleted_from_all_three_collections(deletion_app_with_milvus, monkeypatch):

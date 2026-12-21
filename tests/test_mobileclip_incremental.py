@@ -45,6 +45,27 @@ def runtime(monkeypatch, tmp_path):
         attribute_queue.stop()
 
 
+def test_pilot_index_uses_only_known_names_and_regular_files(tmp_path):
+    from app.services.t04_retrieval import PilotUnavailable, index_path
+
+    for kind, target in (
+        ("mobileclip", "image"),
+        ("mobileclip", "person_crop"),
+        ("face", "person_crop"),
+        ("reid", "person_crop"),
+        ("reid-native", "person_crop"),
+    ):
+        assert index_path(tmp_path, kind, target) == tmp_path / "pilot" / f"{kind}-{target}.npz"
+    for kind, target in (("unknown", "image"), ("reid", "image"), ("mobileclip", "other")):
+        with pytest.raises(ValueError):
+            index_path(tmp_path, kind, target)
+    index = index_path(tmp_path, "mobileclip", "image")
+    index.parent.mkdir()
+    index.symlink_to(tmp_path / "unrelated")
+    with pytest.raises(PilotUnavailable):
+        index_path(tmp_path, "mobileclip", "image")
+
+
 def seed(runtime, count=2):
     from app.models.media import Image
 

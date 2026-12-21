@@ -169,12 +169,19 @@ async def evidence(
             raise HTTPException(409, "该类证据已存在且内容不同")
         return output(row)
     suffix = ".mp4" if kind == "video" else (".png" if content_type == "image/png" else ".jpg")
-    relative = Path("edge") / str(row.id) / (kind + "-" + digest + suffix)
-    path = settings.data_dir.parent / (settings.data_dir.name + "-edge-private") / relative
+    # The persisted name is assembled only from server-owned values. Keep paths compatible
+    # with existing evidence while rejecting linked directories under the private root.
+    prefix = {"crop": "crop-", "frame": "frame-", "video": "video-"}[kind]
+    relative = Path("edge") / str(row.id) / (prefix + digest + suffix)
+    root = settings.data_dir.parent / (settings.data_dir.name + "-edge-private")
+    path = root / relative
+    if root.is_symlink() or (root / "edge").is_symlink() or path.parent.is_symlink():
+        raise HTTPException(503, "边缘证据存储目录不可用")
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(suffix + ".tmp-" + os.urandom(8).hex())
+    temporary = path.parent / (".tmp-" + os.urandom(16).hex())
     try:
-        temporary.write_bytes(data)
+        with temporary.open("xb") as output_file:
+            output_file.write(data)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -223,9 +230,17 @@ def get_evidence(
     item = (row.evidence or {}).get(kind) if row else None
     if item is None:
         raise HTTPException(404, "边缘证据未上传")
-    root = (settings.data_dir.parent / (settings.data_dir.name + "-edge-private")).resolve()
-    path = (root / item["relative_path"]).resolve()
-    if not path.is_relative_to(root) or not path.is_file():
+    root = settings.data_dir.parent / (settings.data_dir.name + "-edge-private")
+    directory = root / "edge" / str(row.id)
+    path = root / item["relative_path"]
+    if (
+        root.is_symlink()
+        or directory.parent.is_symlink()
+        or directory.is_symlink()
+        or path.parent != directory
+        or path.is_symlink()
+        or not path.is_file()
+    ):
         raise HTTPException(404, "边缘证据文件缺失")
     return FileResponse(
         path, media_type=item["content_type"], headers={"X-Content-Type-Options": "nosniff"}
