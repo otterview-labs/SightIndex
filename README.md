@@ -14,15 +14,15 @@ services when you need semantic search or cross-camera candidates.
 [Console tour](docs/showcase.md) · [Try the sample](docs/showcase.md#try-it-locally) ·
 [Quick start](#quick-start) · [Deployment](docs/deployment.md) · [Release process](docs/release-process.md)
 
+![Seven-page demo workspace](docs/assets/console-home.png)
+
 [![SightIndex console: strict-label search over actual HOG crops](docs/assets/console-search.png)](docs/showcase.md)
 
 *Actual console, public NASA sample, SQLite + OpenCV HOG. The query `深色` means “dark clothing”
 and matches existing CV-derived labels. No semantic, face or ReID service is running.
 [Sample credit and limitations](samples/README.md). UI shown in its current Chinese version.*
 
-The bundled sample runs locally without model downloads. It processes one credited public
-photograph through the real API, then lets you inspect the original photo and person crops.
-Uploads and semantic, face and ReID inference are disabled in the sample. See the [demo setup](deploy/demo/README.md).
+**Online demo** · Open the Website link under About on the [GitHub repository](https://github.com/otterview-labs/SightIndex). Try `深色` on Home and compare the two crops in Observations. Monitor plays a separate [Mux test stream](https://test-streams.mux.dev/). All seven pages are available. ReID, visual Q&A and the face library use browser simulations. Uploads, writes and live inference are disabled. [Deploy the demo](deploy/demo/README.md)
 
 ## Start here
 

@@ -11,8 +11,7 @@ for this path.
 ![Strict-label search in the running SightIndex console](assets/console-search.png)
 
 The query `深色` (“dark clothing”) uses **strict label matching**. The console returns two crop
-records with a stored dark-clothing label. The sidebar shows semantic index coverage **0/2**:
-these are label matches, not embedding matches or identity matches. The displayed scores are
+records with a stored dark-clothing label. These are label matches, not embedding matches or identity matches. The displayed scores are
 search scores, not probabilities or accuracy figures. The current console UI is Chinese.
 
 ## Inspect the records

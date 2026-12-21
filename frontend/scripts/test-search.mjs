@@ -28,6 +28,7 @@ async function mountView(context, overrides = {}) {
     ...overrides,
   };
   const mocks = {
+    "@/demo": { PUBLIC_DEMO: false },
     vue,
     "vue-router": { useRouter: () => ({ push() {} }), useRoute: () => ({ query: {} }) },
     "@/api/client": { search: api, attributes: {} },
@@ -197,6 +198,7 @@ function loadCard(name) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   });
   const mocks = {
+    "@/demo": { PUBLIC_DEMO: false },
     vue,
     "vue-router": { RouterLink: vue.defineComponent({
       props: ["to"], setup: (_, { slots }) => () => vue.h("a", slots.default?.()),

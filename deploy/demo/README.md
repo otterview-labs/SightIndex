@@ -7,10 +7,12 @@ inspect the records through the real API. No inference is run for a visitor. The
 contains four people and this configuration detects two boxes; it is not a benchmark. See
 [sample attribution](../../samples/README.md).
 
-It does **not** demonstrate semantic retrieval, face recognition, ReID, live cameras or a paid
-model. It accepts no user uploads, chat messages, camera URLs or data edits. It is not an
-isolated workspace for every visitor: everyone browses the same public sample. Normal self-hosted
-deployments keep their existing routes and authentication.
+The seven pages share the current console navigation. Home, Search and Observations read the
+sample API. Monitor plays [Big Buck Bunny](https://test-streams.mux.dev/) by Blender Foundation
+([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)) from Mux using native HLS or hls.js.
+The browser contacts Mux only when opening Monitor. Playback is independent of the NASA crops.
+ReID compares two different people. Face profiles and Q&A are scripted in the browser.
+No uploads, face enrollment, model calls, camera connections or prompt storage are enabled.
 
 ## Deploy
 
@@ -24,8 +26,7 @@ docker compose -f deploy/demo/compose.yaml up -d --wait --wait-timeout 120
 curl --fail http://127.0.0.1:18081/health
 ```
 
-The default public URL is `https://sightindex.otterview.ai`. Override `SIGHTINDEX_DEMO_URL` when
-using another host. Add an A record for the host, then append the separate site in
+Set `SIGHTINDEX_DEMO_URL` and the Caddy site name to your own host. The example hostname is a placeholder. Add an A record for the host, then append the separate site in
 [`Caddyfile`](Caddyfile) to the existing edge configuration. Back up, validate the **entire**
 config and reload, preserving all other sites. Do not publish port 8000 directly.
 
@@ -49,7 +50,7 @@ database instead of replacing it.
 ## Verify and update
 
 Run `pytest tests/test_public_demo.py` and the ordinary API regression tests. Build both the
-normal frontend and the demo frontend. In a browser, verify initial crops, a `深色` search, an
+normal frontend and the demo frontend. Open all seven routes directly. Check video playback, profile selection, sample Q&A, the in-place comparison drawer, a `深色` search, an
 empty `浅色上衣` search, observation records, original/crop images, desktop/mobile widths, and
 links back to GitHub. Verify that direct upload/delete/stream/model requests return 403 and leave
 counts unchanged. Health alone does not prove that the demonstration works.

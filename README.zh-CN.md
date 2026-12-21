@@ -13,14 +13,14 @@ SightIndex 接入素材，提取原始帧与人员裁剪图，通过 Vue 控制�
 [看看实际界面](docs/showcase.zh-CN.md) · [跑通样例](docs/showcase.zh-CN.md#本地体验) ·
 [快速开始](#快速开始) · [部署说明](docs/deployment.zh-CN.md) · [发布流程](docs/release-process.zh-CN.md)
 
+![七页演示首页](docs/assets/console-home.png)
+
 [![SightIndex 实际控制台：按已有标签检索 HOG 裁剪图](docs/assets/console-search.png)](docs/showcase.zh-CN.md)
 
 *实际页面截图，使用公开 NASA 样例、SQLite 和 OpenCV HOG。输入“深色”匹配的是 CV 已提取的标签；
 未启用语义检索、人脸识别或 ReID。图片来源与使用边界见[样例说明](samples/README.md)。*
 
-仓库内置样例可以在本地运行，不需要下载模型。它通过真实 API 处理一张有来源说明的公开照片，
-再查看原图和人员裁剪图。样例不接收上传，也不执行语义、人脸或 ReID 推理。
-详见[演示部署说明](deploy/demo/README.md)
+**在线体验**　打开 [GitHub 仓库](https://github.com/otterview-labs/SightIndex) 右侧 About 下的 Website。首页输入“深色”查看两张抓拍，在观察表点“用这张找人”做双图对照。监控页播放 [Mux 公开测试流](https://test-streams.mux.dev/)，与照片样例相互独立。找人、问图和人脸库使用浏览器模拟数据。七页均可访问，上传、写入和真实模型推理关闭。[部署演示站](deploy/demo/README.md)
 
 ## 从哪里开始
 

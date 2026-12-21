@@ -38,6 +38,7 @@ async function mountView(context, overrides = {}) {
     ...overrides,
   };
   const mocks = {
+    "@/demo": { PUBLIC_DEMO: false },
     vue,
     "vue-router": { RouterLink: {}, useRoute: () => vue.reactive({ name: "observations", query: {} }) },
     "@/api/client": {
