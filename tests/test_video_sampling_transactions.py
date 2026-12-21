@@ -108,6 +108,8 @@ def _run_video(
         ) -> list[Detection]:
             return detections
 
+        tracking_filter_detections = quality_filter_detections
+
         def process_image(self, image: Any, detections: list[Detection]) -> list[PersonCrop]:
             calls.append((capture.index, [detection.source_index for detection in detections]))
             crops = []

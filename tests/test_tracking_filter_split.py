@@ -42,6 +42,15 @@ def test_a_person_clipped_by_the_frame_edge_is_tracked_but_not_stored(tmp_path):
     assert service.tracking_filter_detections([clipped], FRAME_WIDTH, FRAME_HEIGHT) == [clipped]
 
 
+def test_non_person_detection_is_never_counted_or_stored_as_a_person(tmp_path):
+    from dataclasses import replace
+
+    service = _service(tmp_path)
+    vehicle = replace(_detection(300, 100, 200, 400), label="car")
+    assert service.tracking_filter_detections([vehicle], FRAME_WIDTH, FRAME_HEIGHT) == []
+    assert service.storable_crossings([vehicle], [0], FRAME_WIDTH, FRAME_HEIGHT) == ([], [])
+
+
 def test_tracking_accepts_boxes_below_the_crop_confidence_floor(tmp_path):
     """A half-hidden person is still a person. The crop rule is the one that can wait."""
 

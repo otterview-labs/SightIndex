@@ -433,11 +433,11 @@ class FrameProcessingService:
         kept = [
             detection
             for detection in detections
-            if detection.label == "person"
-            and self._is_quality_detection(detection, frame_width, frame_height)
+            if self._is_quality_detection(detection, frame_width, frame_height)
         ]
         if not frame_width or not frame_height or len(kept) < 2:
             return kept
+
         # Prefer complete subjects over narrow fragments at the image boundary.
         def fragment(detection):
             box = detection.bbox
@@ -494,7 +494,10 @@ class FrameProcessingService:
         frame_width: int | None = None,
         frame_height: int | None = None,
     ) -> bool:
-        if detection.confidence < self.settings.tracking_min_confidence:
+        if (
+            detection.label != "person"
+            or detection.confidence < self.settings.tracking_min_confidence
+        ):
             return False
         bbox = detection.bbox
         width = int(bbox.get("width", 0) or 0)
@@ -532,7 +535,10 @@ class FrameProcessingService:
             return "not_person"
         if detection.confidence < self.settings.person_crop_min_confidence:
             return "below_min_confidence"
-        if width < self.settings.person_crop_min_bbox_width or height < self.settings.person_crop_min_bbox_height:
+        if (
+            width < self.settings.person_crop_min_bbox_width
+            or height < self.settings.person_crop_min_bbox_height
+        ):
             return "too_small"
         if (
             self.settings.person_crop_require_whole_body
@@ -543,7 +549,9 @@ class FrameProcessingService:
             return "touches_frame_edge"
         return None
 
-    def _edge_gaps_px(self, bbox: dict[str, Any], frame_width: int, frame_height: int) -> dict[str, int]:
+    def _edge_gaps_px(
+        self, bbox: dict[str, Any], frame_width: int, frame_height: int
+    ) -> dict[str, int]:
         x = int(bbox.get("x", 0) or 0)
         y = int(bbox.get("y", 0) or 0)
         width = int(bbox.get("width", 0) or 0)
@@ -939,23 +947,7 @@ class FrameProcessingService:
         frame_width: int | None = None,
         frame_height: int | None = None,
     ) -> bool:
-        bbox = detection.bbox
-        width = int(bbox.get("width", 0) or 0)
-        height = int(bbox.get("height", 0) or 0)
-        if detection.confidence < self.settings.person_crop_min_confidence:
-            return False
-        if width < self.settings.person_crop_min_bbox_width:
-            return False
-        if height < self.settings.person_crop_min_bbox_height:
-            return False
-        if (
-            self.settings.person_crop_require_whole_body
-            and frame_width
-            and frame_height
-            and self._touches_frame_edge(bbox, width, height, frame_width, frame_height)
-        ):
-            return False
-        return True
+        return self._quality_rejection_reason(detection, frame_width, frame_height) is None
 
     def _touches_frame_edge(
         self,

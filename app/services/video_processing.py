@@ -372,12 +372,7 @@ class VideoProcessingService:
                 if counting_line is not None:
                     # Track the looser boxes so an edge-clipped person can still be counted.
                     # Only the crop filter decides whether a stored crop is created.
-                    tracking_filter = getattr(
-                        self.processor,
-                        "tracking_filter_detections",
-                        self.processor.quality_filter_detections,
-                    )
-                    tracking_detections = tracking_filter(
+                    tracking_detections = self.processor.tracking_filter_detections(
                         raw_detections, frame_width, frame_height
                     )
                     crossings, next_track_id = self._line_crossings(
@@ -405,21 +400,9 @@ class VideoProcessingService:
                         source_video_url=video_url,
                         video_offset_seconds=video_offset_seconds,
                     )
-                    storable_crossings = getattr(self.processor, "storable_crossings", None)
-                    if storable_crossings is not None:
-                        crossing_detections, crossing_crop_indices = storable_crossings(
-                            tracking_detections,
-                            [crossing.detection_index for crossing in crossings],
-                            frame_width,
-                            frame_height,
-                        )
-                    else:
-                        crossing_crop_indices = [
-                            crossing.detection_index for crossing in crossings
-                        ]
-                        crossing_detections = self._crossing_detections(
-                            tracking_detections, crossings
-                        )
+                    # Keep the original tracking index through the strict storage filter in
+                    # process_image. A rejected or failed crop must not shift later associations.
+                    crossing_detections = self._crossing_detections(tracking_detections, crossings)
                     crops = self.processor.process_image(image, detections=crossing_detections)
                     self._try_index_frame_image(image)
                     # A crop may fail independently. Use its persisted source index so a later

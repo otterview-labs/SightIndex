@@ -57,15 +57,17 @@ def _ensure_compatible_schema() -> None:
                 ("processed_at", timestamp_type),
                 ("source_video_url", "VARCHAR"),
                 ("video_offset_seconds", offset_type),
+                ("folderid", "VARCHAR"),
+                ("typenum", "VARCHAR"),
+                ("original_file_name", "VARCHAR"),
+                ("image_size", "INTEGER"),
             ):
                 if column_name in image_columns:
                     continue
                 connection.execute(
                     text(f"ALTER TABLE images ADD COLUMN {column_name} {column_type}")
                 )
-        # Video-position link for frames extracted from uploads. Nullable: existing rows and
-        # stream/upload images have no source video, and older rows recover a position through
-        # the /api/images/{id}/video-position fallback instead of a backfill.
+        # Preserve legacy upload metadata. Unknown playback positions remain null.
         with engine.begin() as connection:
             if "video_url" not in image_columns:
                 connection.execute(text("ALTER TABLE images ADD COLUMN video_url TEXT"))

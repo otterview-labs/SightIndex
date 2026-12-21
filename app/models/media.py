@@ -166,7 +166,6 @@ class PersonObservationIndex(Base):
     # Denormalized from Image so search and observation responses avoid a second image query.
     source_video_url: Mapped[str | None] = mapped_column(String, nullable=True)
     video_offset_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
-    crop_reason: Mapped[dict[str, Any] | None] = mapped_column(json_type(), nullable=True)
     crop_url: Mapped[str | None] = mapped_column(String, nullable=True)
     thumbnail_url: Mapped[str | None] = mapped_column(String, nullable=True)
     bbox: Mapped[dict[str, Any] | None] = mapped_column(json_type(), nullable=True)

@@ -624,16 +624,9 @@ def test_init_db_creates_video_asset_table_and_preserves_legacy_rows(
         with sessions() as db:
             assert db.get(VideoAsset, asset_id).reason == "transcode_timeout"
             assert db.scalar(select(VideoAsset.id)) == asset_id
-            assert db.execute(text("SELECT * FROM images")).one() == (
-                "historical-frame",
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            old = db.execute(text("SELECT * FROM images")).mappings().one()
+            assert old["id"] == "historical-frame"
+            assert all(value is None for name, value in old.items() if name != "id")
     finally:
         engine.dispose()
 

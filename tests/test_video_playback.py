@@ -239,17 +239,23 @@ def test_additive_migration_is_idempotent_and_preserves_existing_protection(
         session._ensure_compatible_schema()
         session._ensure_compatible_schema()
         columns = {column["name"] for column in inspect(engine).get_columns("images")}
-        assert {"processed_at", "source_video_url", "video_offset_seconds"} <= columns
+        assert {
+            "processed_at",
+            "source_video_url",
+            "video_offset_seconds",
+            "video_url",
+            "video_offset_ms",
+            "crop_reason",
+            "folderid",
+            "typenum",
+            "original_file_name",
+            "image_size",
+        } <= columns
         with engine.connect() as connection:
-            assert connection.execute(text("SELECT * FROM images")).one() == (
-                "old-image",
-                "2026-10-06 10:00:00",
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            old = connection.execute(text("SELECT * FROM images")).mappings().one()
+            assert old["id"] == "old-image"
+            assert old["processed_at"] == "2026-10-06 10:00:00"
+            assert all(old[name] is None for name in columns - {"id", "processed_at"})
             assert connection.execute(
                 text("SELECT person_id, person_id_source FROM person_crops")
             ).one() == ("manual-person", "manual")
