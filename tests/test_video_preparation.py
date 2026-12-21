@@ -133,6 +133,8 @@ def test_incompatible_source_is_preserved_and_atomically_published_as_mp4(
     assert command[command.index("-c:v") + 1] == "libx264"
     assert command[command.index("-pix_fmt") + 1] == "yuv420p"
     assert command[command.index("-fps_mode") + 1] == "passthrough"
+    assert "-copyts" in command and "-start_at_zero" in command
+    assert "setpts=" not in command[command.index("-vf") + 1]
     assert "-r" not in command and "-hwaccel" not in command
     assert "-an" in command and "+faststart" in command
 
@@ -559,7 +561,7 @@ def test_clips_query_is_real_paginated_and_unknown_video_returns_404(
 
 
 def test_real_generated_avi_can_prepare_h264_when_cli_is_available(tmp_path: Path) -> None:
-    """Optional local-only encoder integration; never downloads tools or media."""
+    """Exercise the installed encoder with a synthetic five-frame clip."""
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
         pytest.skip("FFmpeg/FFprobe CLI not installed locally")
     cv2, np = pytest.importorskip("cv2"), pytest.importorskip("numpy")

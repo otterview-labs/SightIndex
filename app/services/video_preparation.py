@@ -337,6 +337,10 @@ def prepare_uploaded_video(path: Path, url: str, settings: Settings) -> Prepared
                 "-loglevel",
                 "error",
                 "-n",
+                # Move both tracks to a common origin without a setpts filter. FFmpeg 7.1
+                # can otherwise discard the last frame's duration in passthrough mode.
+                "-copyts",
+                "-start_at_zero",
                 "-protocol_whitelist",
                 "file",
                 "-format_whitelist",
@@ -372,7 +376,7 @@ def prepare_uploaded_video(path: Path, url: str, settings: Settings) -> Prepared
                 "-vf",
                 # MJPEG from a camera can be full-range. Convert its levels before marking
                 # the H.264 output limited-range so FFprobe and browser decoders agree.
-                "setpts=PTS-STARTPTS,scale=out_range=tv,format=yuv420p,"
+                "scale=out_range=tv,format=yuv420p,"
                 "pad=ceil(iw/2)*2:ceil(ih/2)*2",
             ]
             if settings.video_preparation_include_audio and info.has_audio:
@@ -386,8 +390,6 @@ def prepare_uploaded_video(path: Path, url: str, settings: Settings) -> Prepared
                         "96k",
                         "-ac",
                         "2",
-                        "-af",
-                        "asetpts=PTS-STARTPTS",
                     ]
                 )
             else:

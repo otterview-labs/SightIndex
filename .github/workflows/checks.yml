@@ -85,6 +85,15 @@ jobs:
             requirements.test.txt
             constraints.security.txt
       - run: python -m pip install -r requirements.test.txt
+      - name: Enable the real video preparation regression on Python 3.12
+        if: matrix.python == '3.12'
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
