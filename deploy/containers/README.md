@@ -35,9 +35,18 @@ bash deploy.sh --root /data/sightindex-example \
 
 ## 镜像与资源
 
-主路径为源码构建一个应用镜像，API 与 ReID 复用此镜像。前端在 Node 22 构建阶段编译；
-Python/CUDA 来自 PyTorch 2.10.0 / CUDA 12.8 镜像。构建阶段执行 ReID、检索、
-观测和视频回放四个前端 Node 回归脚本，再进行类型检查与 Vite 构建。
+API 和 ReID 从同一个应用镜像分别启动容器。默认启动 API 和存储服务，启用 `reid` 后才启动 ReID。
+前端在 Node 22 构建阶段执行 ReID、检索、观测和视频回放测试，再做类型检查与 Vite 构建。
+
+| 基础环境 | PyTorch / torchvision | 选择方式 |
+| --- | --- | --- |
+| CUDA 12.8 兼容环境 | 2.10.0 / 0.25.0 | 保留原默认值。该组合有两条已知安全公告，仅加载受信任的模型。 |
+| CUDA 13.0 | 2.14.1 / 0.29.1 | 已验证驱动支持 CUDA 13 的新环境可按下文指定基础镜像。 |
+
+两套环境共用 `requirements.runtime.txt` 和仓库根目录的 `constraints.security.txt`。
+构建时根据镜像内的 PyTorch 与 CUDA 版本选择依赖，组合不匹配时停止。
+详见[安全更新及验证范围](../../SECURITY_UPDATES.md)。
+
 发行目录保存 `SOURCE_REVISION`、`SNAPSHOT_MANIFEST.json` 与 `IMAGE_ID`，其中快照清单记录
 源码 revision 和各快照文件的 SHA-256；镜像内保存 `image-requirements.txt`。
 还应记录使用的基础镜像 digest，以便审计与复现。
@@ -166,8 +175,20 @@ docker build -f deploy/containers/Dockerfile \
 基础镜像、npm/PyPI 地址可通过 `NODE_IMAGE`、`TORCH_IMAGE`、`NPM_REGISTRY` 和 `PIP_INDEX_URL`
 构建参数替换为已验证可达的镜像源。不要使用其他业务容器的文件系统作为应用镜像。
 
-若 PyTorch 大镜像的下载不可用，可先从已校验的 Debian Bookworm 基础镜像构建相同
-PyTorch/CUDA 版本的 wheel 基座，再通过 `TORCH_IMAGE` 传给上述唯一应用构建入口：
+在支持 CUDA 13.0 的 Linux x86_64 主机上，可构建以下候选镜像。先验证 GPU、ReID 和已启用的
+模型服务，再修改私有环境文件中的 `SIGHTINDEX_IMAGE`，使用 `bash deploy.sh --no-build` 部署。
+
+```bash
+docker build -f deploy/containers/Dockerfile \
+  --build-arg TORCH_IMAGE=pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime \
+  --build-arg SOURCE_REVISION="$(git rev-parse HEAD)" \
+  -t sightindex:cu130-reviewed .
+docker run --rm --gpus all sightindex:cu130-reviewed \
+  python -c 'import torch, torchvision; print(torch.__version__, torch.version.cuda, torchvision.__version__); assert torch.cuda.is_available()'
+```
+
+若 CUDA 12.8 兼容镜像的下载不可用，可从已校验的 Debian Bookworm 基础镜像构建同版本的
+wheel 基座，再通过 `TORCH_IMAGE` 传给应用构建入口。
 
 ```bash
 docker build -f deploy/containers/Dockerfile.torch-base \

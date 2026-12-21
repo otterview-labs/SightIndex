@@ -23,6 +23,27 @@ On pull requests and pushes to `main`, CI checks `uv lock --check`, audits runti
 requirements and every locked registry release with `pip-audit`, and runs
 `npm audit --audit-level=low` including development dependencies.
 
+### GPU images
+
+The optional GPU image has its own dependency files. A Linux x86_64 resolution
+with Python 3.12 on December 21 produced the following results.
+
+| Profile | PyTorch / torchvision | Resolved packages | pip-audit |
+| --- | --- | ---: | --- |
+| CUDA 13.0 | 2.14.1 / 0.29.1 | 130 | No known findings |
+| CUDA 12.8 (compatibility default) | 2.10.0 / 0.25.0 | 129 | Two findings in PyTorch |
+
+The CUDA 12.8 profile is affected by [PYSEC-2026-139](https://osv.dev/vulnerability/PYSEC-2026-139)
+and [PYSEC-2025-194](https://osv.dev/vulnerability/PYSEC-2025-194). The latter
+corresponds to a previously dismissed Dependabot alert. These advisories are separate
+from alerts 109–139. PyTorch 2.11.0 for CUDA 12.8 requires `setuptools<82`, which
+conflicts with the project's security floor. Keep the floor in place.
+
+Use the [CUDA 13.0 build](deploy/containers/README.md) on supported hosts and
+verify GPU inference before promotion. CI resolves both profiles and audits the
+CUDA 13.0 resolution. These package checks do not cover the base image's operating
+system or validate a GPU driver. Running services require an image rebuild and rollout.
+
 ## 2026-10-19
 
 This update addresses five GitHub Dependabot alerts in `uv.lock` by changing three

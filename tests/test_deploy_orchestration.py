@@ -239,6 +239,10 @@ def deployment(tmp_path: Path) -> Deployment:
         "preflight.py",
         "verify.py",
         "Dockerfile",
+        "torch_profile.py",
+        "requirements.txt",
+        "requirements.cu130.txt",
+        "requirements.runtime.txt",
         "compose.yaml",
         "compose.embedding.yaml",
         "compose.semantic-search.yaml",
@@ -252,6 +256,7 @@ def deployment(tmp_path: Path) -> Deployment:
         source / "deploy" / "rtx5090" / "install_or_update.sh",
     )
     shutil.copyfile(REPOSITORY / ".dockerignore", source / ".dockerignore")
+    shutil.copyfile(REPOSITORY / "constraints.security.txt", source / "constraints.security.txt")
     (source / "app").mkdir()
     (source / "app" / "__init__.py").write_text("# synthetic source\n", encoding="utf-8")
     (source / "main.py").write_text("# synthetic source\n", encoding="utf-8")
@@ -473,6 +478,17 @@ def test_new_image_is_selected_verified_and_promoted_after_backup(deployment: De
         == hashlib.sha256((deployment.source / "main.py").read_bytes()).hexdigest()
     )
     assert ".deployment-pending" not in manifest["files_sha256"]
+    for path in (
+        "constraints.security.txt",
+        "deploy/containers/torch_profile.py",
+        "deploy/containers/requirements.txt",
+        "deploy/containers/requirements.cu130.txt",
+        "deploy/containers/requirements.runtime.txt",
+    ):
+        assert (
+            manifest["files_sha256"][path]
+            == hashlib.sha256((deployment.source / path).read_bytes()).hexdigest()
+        )
     assert (candidate / "IMAGE_ID").read_text().strip() == CANDIDATE_ID
     assert (deployment.root / "active-release").read_text().strip() == str(candidate)
     assert (deployment.root / "active-stacks").read_text().strip() == "base"

@@ -22,13 +22,17 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential python3-dev libglib2.0-0 libgl1 ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 COPY constraints.security.txt /tmp/sightindex/constraints.security.txt
-COPY deploy/containers/requirements.txt /tmp/sightindex/deploy/containers/requirements.txt
-RUN python -m pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" \
-      -r /tmp/sightindex/deploy/containers/requirements.txt \
+COPY deploy/containers/requirements.txt deploy/containers/requirements.cu130.txt \
+     deploy/containers/requirements.runtime.txt deploy/containers/torch_profile.py \
+     /tmp/sightindex/deploy/containers/
+RUN cd /tmp/sightindex/deploy/containers \
+    && profile="$(python torch_profile.py)" \
+    && python -m pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" -r "$profile" \
     && python -m pip check \
-    && python -c "import sys, torch; assert sys.version_info >= (3, 11); assert torch.__version__.split('+')[0] == '2.10.0'" \
+    && test "$profile" = "$(python torch_profile.py)" \
+    && python -c "import torchvision" \
     && apt-get purge -y --auto-remove build-essential python3-dev \
-    && rm -f /tmp/sightindex/deploy/containers/requirements.txt
+    && rm -f requirements*.txt torch_profile.py
 RUN groupadd --gid 1000 sightindex \
     && useradd --uid 1000 --gid 1000 --create-home sightindex \
     && mkdir -p /opt/sightindex/data /home/sightindex/.cache \

@@ -76,7 +76,7 @@ def test_container_image_does_not_copy_host_data_or_credentials() -> None:
         assert f"scripts/test-{script}.mjs" in dockerfile
     assert "RUN node --test" in dockerfile
     assert "/pretrained_models/aligners/dfa_mobilenetv4_medium" in dockerfile
-    requirements = (ROOT / "deploy/containers/requirements.txt").read_text().splitlines()
+    requirements = (ROOT / "deploy/containers/requirements.runtime.txt").read_text().splitlines()
     assert "httpx>=0.27,<1" in requirements
     assert "build-essential python3-dev libglib2.0-0 libgl1" in dockerfile
     assert "apt-get purge -y --auto-remove build-essential python3-dev" in dockerfile
@@ -172,6 +172,41 @@ def test_wheel_base_preserves_cuda_version_without_host_python_changes() -> None
     assert "torch==2.10.0 torchvision==0.25.0" in dockerfile
     assert "assert torch.version.cuda == '12.8'" in dockerfile
     assert "COPY " not in dockerfile
+
+
+@pytest.mark.parametrize(
+    ("torch_version", "cuda", "vision", "filename"),
+    [
+        ("2.10.0+cu128", "12.8", "0.25.0", "requirements.txt"),
+        ("2.14.1+cu130", "13.0", "0.29.1", "requirements.cu130.txt"),
+    ],
+)
+def test_gpu_base_selects_matching_pins(torch_version, cuda, vision, filename):
+    root = ROOT / "deploy/containers"
+    choose = runpy.run_path(str(root / "torch_profile.py"))["requirements_for"]
+    assert choose(torch_version, cuda) == filename
+    version = torch_version.partition("+")[0]
+    assert choose(version, cuda) == filename
+    pins = (root / filename).read_text().splitlines()
+    assert f"torch=={version}" in pins
+    assert f"torchvision=={vision}" in pins
+    assert "-r requirements.runtime.txt" in pins
+    assert "-c ../../constraints.security.txt" in (root / "requirements.runtime.txt").read_text()
+    dockerfile = (root / "Dockerfile").read_text()
+    assert filename in dockerfile
+    assert "ARG TORCH_IMAGE=pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime" in dockerfile
+    assert dockerfile.count("python torch_profile.py") == 2
+    assert "python -m pip check" in dockerfile
+
+
+@pytest.mark.parametrize(
+    ("torch_version", "cuda"),
+    [("2.11.0", "12.8"), ("2.14.1", "12.8"), ("2.10.0", "13.0"), ("2.10.0+cpu", None)],
+)
+def test_gpu_base_rejects_incompatible_and_mismatched_images(torch_version, cuda):
+    choose = runpy.run_path(str(ROOT / "deploy/containers/torch_profile.py"))["requirements_for"]
+    with pytest.raises(ValueError, match="Unsupported PyTorch/CUDA"):
+        choose(torch_version, cuda)
 
 
 @pytest.mark.parametrize("reid_enabled", [False, True])

@@ -292,8 +292,8 @@ mkdir "$RELEASE_DIR"
 : > "$RELEASE_DIR/.deployment-pending"
 # Explicit source allowlist: private env, databases, media, model weights and
 # unrelated operator reports never enter the release archive or build context.
-assets=(app main.py pyproject.toml frontend deploy .dockerignore)
-for optional in requirements.txt requirements-dev.txt THIRD_PARTY_NOTICES.md LICENSE README.md README.zh-CN.md deploy.sh; do
+assets=(app main.py pyproject.toml constraints.security.txt frontend deploy .dockerignore)
+for optional in requirements.txt requirements-dev.txt THIRD_PARTY_NOTICES.md SECURITY_UPDATES.md LICENSE README.md README.zh-CN.md deploy.sh; do
   [ ! -f "$SOURCE/$optional" ] || assets+=("$optional")
 done
 # Keep only the documented env template in the snapshot. This manifest avoids

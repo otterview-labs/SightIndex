@@ -1,0 +1,4 @@
+# Optional CUDA 13.0 image
+torch==2.14.1
+torchvision==0.29.1
+-r requirements.runtime.txt

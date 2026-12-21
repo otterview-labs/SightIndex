@@ -452,6 +452,15 @@ def test_real_source_snapshot_contains_all_backend_python_and_required_orm() -> 
         if "__pycache__" not in path.parts
     }
     assert expected <= names, sorted(expected - names)
-    assert {"app/models/media.py", "app/db/session.py"} <= names
+    assert {
+        "app/models/media.py",
+        "app/db/session.py",
+        "constraints.security.txt",
+        "SECURITY_UPDATES.md",
+        "deploy/containers/torch_profile.py",
+        "deploy/containers/requirements.txt",
+        "deploy/containers/requirements.cu130.txt",
+        "deploy/containers/requirements.runtime.txt",
+    } <= names
     assert not any(name.startswith("deploy/agx/") for name in names)
     assert not any("overall-effect-assessment" in name for name in names)

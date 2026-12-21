@@ -38,6 +38,8 @@ Repository checks run CPU tests on Python 3.11/3.12, frontend tests and a build,
 compatibility against the current checkout, and a sample-only demo container smoke check.
 The security job checks the uv lock, audits the runtime requirements and locked registry
 packages, and runs npm audit including development dependencies.
+It also resolves both GPU profiles and audits the CUDA 13.0 dependency set.
+See the [known CUDA 12.8 findings](SECURITY_UPDATES.md#gpu-images) before release.
 Model installation and downloads must not occur while handling an API request. Add a regression
 at the affected boundary when changing behavior; use existing tests when they cover it.
 

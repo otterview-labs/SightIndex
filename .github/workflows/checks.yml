@@ -42,6 +42,16 @@ jobs:
           PY
           test -s "$RUNNER_TEMP/locked.txt"
           pip-audit --strict --disable-pip --no-deps -r "$RUNNER_TEMP/locked.txt"
+      - name: Resolve GPU dependencies and audit the CUDA 13 profile
+        run: |
+          uv pip compile --quiet --python-version 3.12 deploy/containers/requirements.txt -o "$RUNNER_TEMP/cu128.txt"
+          uv pip compile --quiet --python-version 3.12 deploy/containers/requirements.cu130.txt -o "$RUNNER_TEMP/cu130.txt"
+          pip-audit --strict --disable-pip --no-deps -r "$RUNNER_TEMP/cu130.txt"
+      - name: Check both GPU Dockerfile variants on Linux amd64
+        run: |
+          docker buildx build --check -f deploy/containers/Dockerfile .
+          docker buildx build --check -f deploy/containers/Dockerfile \
+            --build-arg TORCH_IMAGE=pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime .
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
