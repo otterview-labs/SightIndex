@@ -776,7 +776,7 @@ class FrameProcessingService:
                 models = T04Models(root)
                 try:
                     attributes.update(classify(models, photo, ("vehicle-color", "vehicle-utility")))
-                except (OSError, RuntimeError):
+                except (ImportError, OSError, RuntimeError):
                     attributes["classification_status"] = "model_unavailable"
                 try:
                     from app.services.t04_retrieval import PLATE_ALPHABET
@@ -786,7 +786,7 @@ class FrameProcessingService:
                     )
                     if attributes["domestic_ocr_available"]:
                         attributes["ocr_notice"] = "国内整牌来自配置的适配服务，需人工核验"
-                except (OSError, RuntimeError):
+                except (ImportError, OSError, RuntimeError):
                     attributes["plate_status"] = "model_unavailable"
             else:
                 attributes["classification_status"] = "model_unavailable"
