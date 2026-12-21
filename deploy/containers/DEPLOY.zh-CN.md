@@ -11,7 +11,7 @@
 
 | 项 | 默认值或作用 |
 | --- | --- |
-| 部署根目录 | `/data/sightindex-bj-test`，与源码 checkout 分离 |
+| 部署根目录 | `/data/sightindex-example`，与源码 checkout 分离 |
 | 运维入口 | `ROOT/manage.sh`，部署时复制自本次发行 |
 | 私密配置 | 默认 `ROOT/.env`；也可显式指定 `.env.<版本>`，权限 `0600` |
 | 发行目录 | `ROOT/releases/<发行名>/`，保存源码、Compose、`SOURCE_REVISION`、`SNAPSHOT_MANIFEST.json` 与 `IMAGE_ID`；清单记录 revision 及快照文件 SHA-256 |
@@ -46,10 +46,10 @@ pose 和 DFA aligner；所选 embedding 另需完整 Qwen 权重、tokenizer、�
 
 ```bash
 cd /absolute/path/to/SightIndex
-bash deploy.sh --check --root /data/sightindex-bj-test \
-  --env-file /data/sightindex-bj-test/.env --stacks "base"
-bash deploy.sh --root /data/sightindex-bj-test \
-  --env-file /data/sightindex-bj-test/.env --stacks "base"
+bash deploy.sh --check --root /data/sightindex-example \
+  --env-file /data/sightindex-example/.env --stacks "base"
+bash deploy.sh --root /data/sightindex-example \
+  --env-file /data/sightindex-example/.env --stacks "base"
 ```
 
 容器入口不要求 `sudo`，当前账号必须具备 Docker 与部署目录访问权限。
@@ -85,13 +85,13 @@ SQLite/生成视频的上传回放 smoke 和本地 CPU 模型 smoke。
 以下例子假定使用默认 `.env` 与基础栈：
 
 ```bash
-bash /data/sightindex-bj-test/manage.sh status
-bash /data/sightindex-bj-test/manage.sh logs api
-bash /data/sightindex-bj-test/manage.sh logs --service api
-bash /data/sightindex-bj-test/manage.sh config base
-bash /data/sightindex-bj-test/manage.sh verify base --model-smoke
-bash /data/sightindex-bj-test/manage.sh restart base
-bash /data/sightindex-bj-test/manage.sh down
+bash /data/sightindex-example/manage.sh status
+bash /data/sightindex-example/manage.sh logs api
+bash /data/sightindex-example/manage.sh logs --service api
+bash /data/sightindex-example/manage.sh config base
+bash /data/sightindex-example/manage.sh verify base --model-smoke
+bash /data/sightindex-example/manage.sh restart base
+bash /data/sightindex-example/manage.sh down
 ```
 
 `config` 只执行 `compose config --quiet`，不会打印展开的秘密。
@@ -108,11 +108,11 @@ bash /data/sightindex-bj-test/manage.sh down
 完整栈需一直显式传入实际 env 与 stack：
 
 ```bash
-bash /data/sightindex-bj-test/manage.sh \
-  --env-file /data/sightindex-bj-test/.env.semantic-search-v1 \
+bash /data/sightindex-example/manage.sh \
+  --env-file /data/sightindex-example/.env.semantic-search-v1 \
   config base reid embedding semantic
-bash /data/sightindex-bj-test/manage.sh \
-  --env-file /data/sightindex-bj-test/.env.semantic-search-v1 \
+bash /data/sightindex-example/manage.sh \
+  --env-file /data/sightindex-example/.env.semantic-search-v1 \
   verify base reid embedding semantic --model-smoke
 ```
 
@@ -129,10 +129,10 @@ bash /data/sightindex-bj-test/manage.sh \
 过旧镜像没有新 verifier 或契约时，不能宣称通过当前启动验收，须另行审查回退兼容性。
 
 ```bash
-DEPLOY_ROOT=/data/sightindex-bj-test
-OLD_RELEASE='/data/sightindex-bj-test/releases/<已验收旧发行>'
-ROLLBACK_BACKUP='/data/sightindex-bj-test/backups/<失败发行>'
-ROLLBACK_ENV=/data/sightindex-bj-test/.env
+DEPLOY_ROOT=/data/sightindex-example
+OLD_RELEASE='/data/sightindex-example/releases/<已验收旧发行>'
+ROLLBACK_BACKUP='/data/sightindex-example/backups/<失败发行>'
+ROLLBACK_ENV=/data/sightindex-example/.env
 export SIGHTINDEX_ROOT="$DEPLOY_ROOT"
 
 # ROLLBACK_ENV 要设为该实例实际使用的配置路径；先恢复已核对的私密快照。
@@ -158,7 +158,7 @@ bash "$DEPLOY_ROOT/manage.sh" --env-file "$ROLLBACK_ENV" --release "$OLD_RELEASE
 兼容新增列保留。如果必须恢复数据库，应另行评审备份时间、停写与新数据保留方案。
 验收未通过时保持原成功标记，继续排查，不发布新的成功记录。
 
-## 北京历史故障记录（2026-09，非本轮实测）
+## 历史兼容故障记录（2026-09，非本轮实测）
 
 以下信息保留自已有运维记录，本轮未登录该实例或复测。历史记录中的 SSH 使用 FRP 入口，
 完整栈使用 `.env.semantic-search-v1`；地址、账号和秘密仍只保存在
@@ -169,4 +169,4 @@ bash "$DEPLOY_ROOT/manage.sh" --env-file "$ROLLBACK_ENV" --release "$OLD_RELEASE
   `manage.sh --env-file .env.semantic-search-v1 up base reid embedding semantic` 恢复；
   历史记录称恢复后的 `media/counts` 与语义索引计数和删除前一致。
   当时定位依据是 `docker ps -a` 中没有这三个容器、Compose 网络仍挂基础设施容器，
-  `final-health.json` 留有割接基线。该旧记录不证明当前源码、模型或新契约已经在北京验收。
+  `final-health.json` 留有割接基线。该旧记录不证明当前源码、模型或新契约已经在目标环境验收。

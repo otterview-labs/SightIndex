@@ -1,17 +1,36 @@
 <script setup lang="ts">
-import { nextTick, ref, useTemplateRef } from "vue";
+import { nextTick, ref, useTemplateRef, watch } from "vue";
+import { RouterLink, useRoute } from "vue-router";
 
 import { chat as chatApi, images } from "@/api/client";
 import type { ChatResponse } from "@/api/types";
 import ChatResults, { type ChatResultItem } from "@/components/ChatResults.vue";
+import AttendanceConditions from "@/components/AttendanceConditions.vue";
 import FileField from "@/components/FileField.vue";
 import { useToast } from "@/composables/useToast";
+
+interface PersonChoice {
+  id: string;
+  name: string;
+  department?: string | null;
+  employee_no?: string | null;
+}
+
+interface PersonSelection {
+  question: string;
+  imageId: string | null;
+  choices: PersonChoice[];
+}
 
 interface ChatMessage {
   id: number;
   role: "system" | "user" | "assistant";
   text: string;
   results?: ChatResultItem[];
+  selection?: PersonSelection;
+  personId?: string;
+  attendance?: {person:string; scope:string; intent:"earliest"|"latest"; record?:ChatResultItem; imageId:string|null};
+  cropSelection?: { question: string; imageId: string | null; choices: { id: string; crop_url: string }[] };
 }
 
 const PROMPTS = [
@@ -20,7 +39,12 @@ const PROMPTS = [
   "最近识别到谁？",
   "找黑色上衣并且背包的人",
   "这张图片里的人脸是谁？",
+  "这张图里有什么？",
+  "找和这张图片相似的场景",
+  "找这个人",
+  "读这张图的车牌",
   "现在有几个视频流在运行？",
+  "张三今天几点上班？",
   "张三今天在哪？",
 ];
 
@@ -46,32 +70,108 @@ const lastImageId = ref<string | null>(null);
 
 let nextMessageId = 1;
 
-async function append(role: ChatMessage["role"], text: string, results?: ChatResultItem[]) {
+async function append(
+  role: ChatMessage["role"],
+  text: string,
+  results?: ChatResultItem[],
+  selection?: PersonSelection,
+  personId?: string,
+) {
   if (role !== "system") isPrimer.value = false;
-  messages.value.push({ id: nextMessageId++, role, text, results });
+  messages.value.push({ id: nextMessageId++, role, text, results, selection, personId });
   await nextTick();
   if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight;
 }
 
+async function ask(question: string, imageId: string | null, selectedPersonId?: string, selectedCropId?: string) {
+  const response: ChatResponse = await chatApi.ask({
+    message: question,
+    context: {
+      last_image_id: imageId,
+      ...(selectedPersonId ? { selected_person_id: selectedPersonId } : {}),
+      ...(selectedCropId ? { selected_crop_id: selectedCropId } : {}),
+    },
+  });
+  const data = response.data as {
+    items?: ChatResultItem[];
+    person_choices?: PersonChoice[];
+    crop_choices?: { id: string; crop_url: string }[];
+    person?: { id?: string; name?: string };
+    time_scope?: string; selected_appearance?: ChatResultItem;
+  };
+  const choices = data?.person_choices;
+  await append(
+    "assistant",
+    response.answer,
+    Array.isArray(data?.items) ? data.items : [],
+    Array.isArray(choices) && choices.length ? { question, imageId, choices } : undefined,
+    data?.person?.id,
+  );
+  const message = messages.value[messages.value.length-1];
+  const intent = response.tool_params?.intent;
+  if (response.tool_name === "person_attendance" && (intent === "earliest" || intent === "latest") && data?.person?.name && data.time_scope) {
+    message.attendance = {person:data.person.name, scope:data.time_scope, intent, record:data.selected_appearance, imageId};
+    const selected = data.selected_appearance;
+    if(selected?.crop_id) message.results = message.results?.filter(r => r.crop_id !== selected.crop_id);
+  }
+  if (data?.crop_choices?.length) {
+    messages.value[messages.value.length - 1].cropSelection = {
+      question, imageId, choices: data.crop_choices,
+    };
+  }
+}
+
 async function send() {
-  const message = draft.value.trim();
-  if (!message || sending.value) return;
-  await append("user", message);
-  draft.value = "";
+  const question = draft.value.trim();
+  if (!question || sending.value) return;
   sending.value = true;
+  draft.value = "";
+  const imageId = lastImageId.value;
   try {
-    const response: ChatResponse = await chatApi.ask({
-      message,
-      context: { last_image_id: lastImageId.value },
-    });
-    const data = response.data as { items?: ChatResultItem[] } | null | undefined;
-    await append("assistant", response.answer, Array.isArray(data?.items) ? data.items : []);
+    await append("user", question);
+    await ask(question, imageId);
   } catch (error) {
     await append("assistant", "请求失败，请检查后端服务。");
     showError(error);
   } finally {
     sending.value = false;
   }
+}
+
+async function reviseAttendance(message: ChatMessage, question: string, samePerson: boolean) {
+  if (sending.value || !message.attendance) return;
+  sending.value = true;
+  try {
+    await append("user",question);
+    await ask(question, message.attendance.imageId, samePerson ? message.personId : undefined);
+  } catch(error) { showError(error); } finally { sending.value = false; }
+}
+const route=useRoute();
+watch(() => route.query.q, q => {
+  if(typeof q === "string" && q.trim() && !sending.value){draft.value=q;void send();}
+},{immediate:true});
+
+async function selectPerson(message: ChatMessage, person: PersonChoice) {
+  const selection = message.selection;
+  if (!selection || sending.value) return;
+  sending.value = true;
+  try {
+    await ask(selection.question, selection.imageId, person.id);
+    message.selection = undefined;
+  } catch (error) {
+    showError(error);
+  } finally {
+    sending.value = false;
+  }
+}
+
+async function selectCrop(message: ChatMessage, cropId: string) {
+  const selection = message.cropSelection;
+  if (!selection || sending.value) return;
+  sending.value = true;
+  try { await ask(selection.question, selection.imageId, undefined, cropId); }
+  catch (error) { showError(error); }
+  finally { sending.value = false; }
 }
 
 async function upload() {
@@ -141,7 +241,30 @@ function usePrompt(prompt: string) {
           :class="[message.role, { 'has-results': message.results?.length }]"
         >
           <div class="message-text">{{ message.text }}</div>
+          <div v-if="message.selection" class="prompt-list person-choices" aria-label="选择人员">
+            <button
+              v-for="person in message.selection.choices"
+              :key="person.id"
+              type="button"
+              :disabled="sending"
+              @click="selectPerson(message, person)"
+            >
+              {{ [person.name, person.department, person.employee_no].filter(Boolean).join(" · ") }}
+            </button>
+          </div>
+          <div v-if="message.cropSelection" class="crop-selection" aria-label="选择要查找的人物">
+            <button v-for="crop in message.cropSelection.choices" :key="crop.id" type="button" :disabled="sending" @click="selectCrop(message, crop.id)">
+              <img :src="crop.crop_url" alt="点选这个人" style="max-width: 100px; max-height: 140px" />
+              查找这个人
+            </button>
+          </div>
+          <AttendanceConditions v-if="message.attendance" v-bind="message.attendance" :busy="sending" @search="(q, same) => reviseAttendance(message,q,same)" />
           <ChatResults v-if="message.results?.length" :items="message.results" />
+          <RouterLink
+            v-if="message.personId"
+            class="chat-person-link"
+            :to="{ name: 'faces', query: { person_id: message.personId } }"
+          >查看人员档案 →</RouterLink>
         </div>
       </div>
 
@@ -189,6 +312,10 @@ function usePrompt(prompt: string) {
 </template>
 
 <style scoped>
+.person-choices {
+  margin-top: 0.5rem;
+}
+
 .chat-log-large {
   scroll-behavior: smooth;
 }

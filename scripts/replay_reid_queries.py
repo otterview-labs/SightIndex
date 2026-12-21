@@ -190,6 +190,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         request = Request(base + path, data=b"" if post else None)
         with opener.open(request, timeout=args.timeout) as response:
             payload = json.load(response)
+            header = getattr(response, "headers", {}).get("Server-Timing", "")
+            if post and isinstance(payload, dict) and isinstance(header, str):
+                stages = {}
+                for metric in header.split(","):
+                    name, _, value = metric.strip().partition(";dur=")
+                    if name in {
+                        "total",
+                        "encode_rpc",
+                        "read_encode",
+                        "ann",
+                        "cached_vectors",
+                        "metadata",
+                        "face_evidence",
+                        "fusion_rank",
+                    }:
+                        try:
+                            duration = float(value)
+                        except ValueError:
+                            continue
+                        if math.isfinite(duration) and duration >= 0:
+                            stages[name] = duration
+                if stages:
+                    payload["stage_timings_ms"] = stages
         if not isinstance(payload, dict):
             raise ValueError("Unexpected API response shape")
         return payload
@@ -226,6 +249,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             try:
                 payload = read(f"/api/reid/crops/{crop_id}/{endpoint}{suffix}", post=True)
                 row.update(summarize_response(payload, endpoint))
+                if "stage_timings_ms" in payload:
+                    row["stage_timings_ms"] = payload["stage_timings_ms"]
             except HTTPError as exc:
                 row["error"] = f"HTTP {exc.code}"  # Do not log potentially sensitive bodies.
                 failed = True

@@ -33,6 +33,10 @@ const captureTime = computed(() => {
 function unavailableMessage(reason: string | null | undefined): string {
   const messages: Record<string, string> = {
     recording_not_configured: "这个摄像头目前只保存抓帧图片，没有关联历史录像。接入录像平台或开启录像留存后才能回放。",
+    recording_gap: "该时刻处于录像缺口，没有登记覆盖这一时间的片段。",
+    recording_expired: "对应录像片段已过保留期，图片仍可查看。",
+    source_timestamp_unknown: "录像按摄像头源时刻登记，但这张抓拍只有平台接收时间，暂时无法准确对齐。",
+    capture_time_unknown: "抓拍缺少摄像头或采集时刻，无法定位录像。",
     source_missing: "这张历史图片没有保存原视频关联，暂时无法定位回放。新处理的上传视频会保存关联。",
     not_video: "这张图片来自图片上传，没有对应的原视频。",
     media_missing: "原视频文件已不在服务器上，无法回放。图片仍可查看。",
@@ -173,8 +177,8 @@ onBeforeUnmount(() => { close(); });
 </script>
 
 <template>
-  <button v-if="cropId || imageId" class="playback-button" type="button" @click.stop="open">
-    回放视频
+  <button v-if="cropId || imageId" class="playback-button" type="button" aria-label="回放视频" @click.stop="open">
+    <slot>回放视频</slot>
   </button>
   <Teleport to="body">
     <dialog v-if="visible" ref="dialog" class="playback-dialog" aria-label="命中视频回放" @cancel.prevent="close" @close="close">
@@ -185,7 +189,7 @@ onBeforeUnmount(() => { close(); });
       <p v-if="loading" role="status">正在查找原视频与命中位置…</p>
       <p v-else-if="error" class="playback-message" role="status">{{ error }}</p>
       <template v-if="playback">
-        <p class="playback-meta">视频位置 {{ position }}<span v-if="captureTime"> · 画面时间 {{ captureTime }}</span></p>
+        <p class="playback-meta">视频位置 {{ position }}<span v-if="captureTime"> · 画面时间 {{ captureTime }}</span><span v-if="playback.time_basis === 'received'"> · 按平台接收时间对齐</span></p>
         <video
           ref="video" :src="playback.video_url || undefined" controls muted playsinline preload="metadata"
           aria-label="原视频播放器" @loadedmetadata="seek" @seeked="finishSeek" @error="mediaError"

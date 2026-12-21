@@ -57,6 +57,23 @@ def test_face_collection_uses_the_face_embedding_dimension(tmp_path):
     assert index._embedding_dim("face_embedding") == 512
 
 
+def test_visual_text_query_cache_key_includes_the_text_tower(tmp_path):
+    settings = Settings(
+        data_dir=tmp_path,
+        milvus_enabled=True,
+        visual_embedding_provider="sentence_transformers",
+        visual_embedding_model="clip-image-tower",
+        visual_embedding_text_model="clip-text-tower-a",
+        visual_embedding_dim=512,
+    )
+    first = MilvusVectorIndex(settings)._text_query_cache_key("红衣")
+
+    settings.visual_embedding_text_model = "clip-text-tower-b"
+    second = MilvusVectorIndex(settings)._text_query_cache_key("红衣")
+
+    assert first != second
+
+
 def test_visual_collection_prefix_does_not_move_identity_indexes(tmp_path):
     settings = Settings(
         data_dir=tmp_path,

@@ -1,11 +1,14 @@
 <script setup lang="ts">
-defineProps<{
+withDefaults(defineProps<{
   value: boolean | null;
   saving?: boolean;
-}>();
+  allowAssociation?: boolean;
+  reviewState?: "confirmed" | "pending" | "withdrawn";
+}>(), { allowAssociation: true });
 
 const emit = defineEmits<{
   choose: [samePerson: boolean];
+  review: [state: "confirmed" | "pending" | "withdrawn"];
 }>();
 </script>
 
@@ -37,6 +40,11 @@ const emit = defineEmits<{
       >
         不是同一个人
       </button>
+    </div>
+    <div v-if="allowAssociation" class="reid-feedback-actions">
+      <button type="button" class="reid-feedback-button" :disabled="reviewState === 'confirmed'" @click="emit('review','confirmed')">{{ reviewState === 'confirmed' ? '已关联行程' : '关联到行程' }}</button>
+      <button type="button" class="reid-feedback-button" :disabled="reviewState === 'pending'" @click="emit('review','pending')">待核对</button>
+      <button v-if="reviewState && reviewState !== 'withdrawn'" type="button" class="reid-feedback-button" @click="emit('review','withdrawn')">撤销</button>
     </div>
   </div>
 </template>

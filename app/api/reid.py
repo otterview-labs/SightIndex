@@ -8,11 +8,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy import select
 
 from app.api.deps import AppSettings, DBSession
-from app.models.media import PersonCrop, VideoStream
+from app.models.media import PersonCrop, SingleCameraTrack, TrackMember, VideoStream
 from app.models.persons import Person
 from app.schemas.media import SearchFilters
 from app.schemas.reid import (
@@ -24,11 +24,13 @@ from app.schemas.reid import (
     ReidLinkResponse,
     ReidMatchItem,
     ReidRebuildResponse,
+    ReidReviewRequest,
     ReidSearchResponse,
     ReidStatusResponse,
 )
 from app.services.faces import face_runtime_status
 from app.services.observation_index import ObservationIndexService
+from app.services.query_regions import oriented_query, save_query_region
 from app.services.reid import ReidRuntimeError
 from app.services.reid_attributes import aggregate_reid_attributes, compare_reid_attributes
 from app.services.reid_feedback import FeedbackCropNotFoundError, ReidFeedbackService
@@ -46,7 +48,10 @@ from app.services.reid_index import (
     ReidMatch,
     collapse_occurrences,
 )
+from app.services.reid_scope import search_camera_gallery
+from app.services.reid_timings import measure_stage, timing_span
 from app.services.structured_attributes import StructuredAttributeService
+from app.services.time_utils import database_search_filters
 from app.services.vector_index import VectorIndexError
 from app.services.vlm import VLMRuntimeError, VLMStructuredAnalysisService
 
@@ -55,6 +60,28 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/reid", tags=["reid"])
 
 UploadImage = Annotated[UploadFile, File(...)]
+
+
+def _scope(
+    db: DBSession,
+    settings: AppSettings,
+    camera_id: uuid.UUID | None = None,
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+) -> SearchFilters:
+    try:
+        filters = SearchFilters(camera_id=camera_id, start_time=start_time, end_time=end_time)
+        database_search_filters(filters, settings, db.get_bind().dialect.name)
+        return filters
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
+
+
+ReidScope = Annotated[SearchFilters, Depends(_scope)]
+
+
+def _has_scope(filters: SearchFilters) -> bool:
+    return any((filters.camera_id, filters.start_time, filters.end_time))
 
 
 @router.put("/feedback", response_model=ReidFeedbackRead)
@@ -160,6 +187,7 @@ def _service(db: DBSession, settings: AppSettings) -> ReidIndexService:
     return service
 
 
+@measure_stage("metadata")
 def _to_items(
     db: DBSession,
     settings: AppSettings,
@@ -272,6 +300,26 @@ def _to_items(
                 stature_percentile=stature.get(match.crop_id),
             )
         )
+    tracks = {
+        member.crop_id: (track, cover)
+        for member, track, cover in db.execute(
+            select(TrackMember, SingleCameraTrack, PersonCrop)
+            .join(SingleCameraTrack, SingleCameraTrack.id == TrackMember.track_id)
+            .outerjoin(PersonCrop, PersonCrop.id == SingleCameraTrack.best_crop_id)
+            .where(TrackMember.crop_id.in_([item.crop_id for item in items]))
+        )
+    }
+    for item in items:
+        if item.crop_id in tracks:
+            track, cover = tracks[item.crop_id]
+            item.track_id = track.id
+            item.track_anchor_crop_id = track.first_crop_id
+            item.first_seen = track.first_seen
+            item.last_seen = track.last_seen
+            if cover and (
+                not item.person_id or not cover.person_id or cover.person_id == item.person_id
+            ):
+                item.cover_crop_url = cover.crop_url
     return items
 
 
@@ -443,15 +491,16 @@ def _collapse(
         vectors=vectors,
         identity_threshold=settings.reid_collapse_identity_threshold,
     )
-    enrich_face_evidence(
-        db,
-        settings,
-        query_crop,
-        grouped,
-        query_image_path=query_image_path,
-        query_crops=query_crops,
-        coverage=face_coverage,
-    )
+    with timing_span("face_evidence"):
+        enrich_face_evidence(
+            db,
+            settings,
+            query_crop,
+            grouped,
+            query_image_path=query_image_path,
+            query_crops=query_crops,
+            coverage=face_coverage,
+        )
     # Admission follows face enrichment deliberately: a reliable face may rescue an otherwise
     # weak body candidate. Missing or low-quality faces do not bypass either body threshold.
     grouped = _admit(grouped, settings, query_camera)
@@ -754,6 +803,8 @@ def reid_search(
     db: DBSession,
     settings: AppSettings,
     top_k: int = Query(default=0, ge=0, le=200),
+    scope: ReidScope = None,
+    region: Annotated[str | None, Form()] = None,
 ) -> ReidSearchResponse:
     """Finds the same person across cameras from an uploaded body crop."""
 
@@ -762,13 +813,20 @@ def reid_search(
     suffix = Path(file.filename or "query.jpg").suffix or ".jpg"
     with tempfile.TemporaryDirectory(prefix="sightindex-reid-") as temp_dir:
         query_path = Path(temp_dir) / f"query{suffix}"
-        query_path.write_bytes(file.file.read())
+        if region is None:
+            query_path.write_bytes(file.file.read())
+        else:
+            query_path = Path(temp_dir) / "person.png"
+            save_query_region(file, settings, region, query_path)
         try:
-            matches = service.search_by_image(
-                query_path,
-                candidates,
-                min_score=_candidate_score_floor(settings),
-            )
+            if scope is not None and (_has_scope(scope) or service.indexed_count() > 0):
+                matches = search_camera_gallery(
+                    service, [], candidates, scope, query_path=query_path
+                )
+            else:
+                matches = service.search_by_image(
+                    query_path, candidates, min_score=_candidate_score_floor(settings)
+                )
             query_attributes = _query_image_attributes(query_path, settings)
         except ReidRuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -793,13 +851,47 @@ def reid_search(
         )
 
 
+@router.post("/query-regions")
+def query_regions(file: UploadImage, db: DBSession, settings: AppSettings) -> dict:
+    from app.services.frame_processing import FrameProcessingService
+
+    with tempfile.TemporaryDirectory(prefix="sightindex-select-") as directory:
+        path = Path(directory) / "frame.png"
+        with oriented_query(file, settings) as photo:
+            width, height = photo.size
+            photo.save(path)
+        processor = FrameProcessingService(db, settings)
+        try:
+            detections = processor.detect_image_path(path)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise HTTPException(503, "人体检测暂不可用") from exc
+        boxes = []
+        for detection in detections:
+            if detection.label != "person":
+                continue
+            box = detection.bbox
+            x = max(0, int(box["x"]))
+            y = max(0, int(box["y"]))
+            right = min(width, int(box["x"] + box["width"]))
+            bottom = min(height, int(box["y"] + box["height"]))
+            if right > x and bottom > y:
+                boxes.append([x, y, right - x, bottom - y])
+        return {"width": width, "height": height, "boxes": boxes}
+
+
 @router.post("/crops/{crop_id}/similar", response_model=ReidSearchResponse)
 def reid_similar_to_crop(
     crop_id: uuid.UUID,
     db: DBSession,
     settings: AppSettings,
     top_k: int = Query(default=0, ge=0, le=200),
+    scope: ReidScope = None,
 ) -> ReidSearchResponse:
+    return find_crop_appearances(db, settings, crop_id, top_k, scope)
+
+
+def find_crop_appearances(db, settings, crop_id, top_k, scope) -> ReidSearchResponse:
+    """Shared by the crop search endpoint and natural-language image queries."""
     service = _service(db, settings)
     candidates, visits = _visit_limits(settings, service, top_k)
     crop = db.get(PersonCrop, crop_id)
@@ -807,11 +899,12 @@ def reid_similar_to_crop(
         raise HTTPException(status_code=404, detail="Crop not found")
     try:
         query_crops = service.query_tracklet(crop)
-        matches = service.search_by_crop_gallery(
-            query_crops,
-            candidates,
-            min_score=_candidate_score_floor(settings),
-        )
+        if scope is not None and (_has_scope(scope) or service.indexed_count() > 0):
+            matches = search_camera_gallery(service, query_crops, candidates, scope)
+        else:
+            matches = service.search_by_crop_gallery(
+                query_crops, candidates, min_score=_candidate_score_floor(settings)
+            )
         query_attributes = _query_tracklet_attributes(db, settings, crop, query_crops)
     except (ReidRuntimeError, VectorIndexError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -848,6 +941,7 @@ def reid_camera_links(
     crop_id: uuid.UUID,
     db: DBSession,
     settings: AppSettings,
+    scope: ReidScope = None,
 ) -> ReidLinkResponse:
     """The likeliest appearance of this person at every other camera, threshold or not.
 
@@ -867,11 +961,13 @@ def reid_camera_links(
         # flag says so. Filtering here would silently drop whole cameras from the trace.
         query_crops = service.query_tracklet(crop)
         pool_limit = service.candidate_pool_limit()
-        matches = service.search_by_crop_gallery(
-            query_crops,
-            pool_limit,
-            min_score=0.0,
-        )
+        scoped = scope is not None and (_has_scope(scope) or service.indexed_count() > 0)
+        if scoped:
+            matches = search_camera_gallery(
+                service, query_crops, pool_limit, scope, exclude_camera=crop.camera_id
+            )
+        else:
+            matches = service.search_by_crop_gallery(query_crops, pool_limit, min_score=0.0)
     except (ReidRuntimeError, VectorIndexError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -890,6 +986,8 @@ def reid_camera_links(
         pool_limit,
         query_camera=crop.camera_id,
     )
+    if scoped:
+        candidate_coverage.possibly_truncated = False
     query_attributes = _query_tracklet_attributes(db, settings, crop, query_crops)
     query_stature = _stature_percentile(crop.attributes)
     best: dict[
@@ -904,9 +1002,10 @@ def reid_camera_links(
         and item.camera_id is not None
         and item.camera_id != crop.camera_id
     ]
-    prepared_query = prepare_camera_link_face_query(
-        db, settings, crop, has_candidates=bool(linked_items), query_crops=query_crops
-    )
+    with timing_span("face_evidence"):
+        prepared_query = prepare_camera_link_face_query(
+            db, settings, crop, has_candidates=bool(linked_items), query_crops=query_crops
+        )
     face_coverage = prepared_query.coverage
     if prepared_query.face is not None:
         # Only face verification needs distinct occurrences here. Without a usable query face,
@@ -934,14 +1033,15 @@ def reid_camera_links(
             vectors=vectors,
             identity_threshold=settings.reid_collapse_identity_threshold,
         )
-        face_coverage = enrich_camera_link_face_evidence(
-            db,
-            settings,
-            crop,
-            linked_items,
-            query_crops=query_crops,
-            prepared_query=prepared_query,
-        )
+        with timing_span("face_evidence"):
+            face_coverage = enrich_camera_link_face_evidence(
+                db,
+                settings,
+                crop,
+                linked_items,
+                query_crops=query_crops,
+                prepared_query=prepared_query,
+            )
     linked_items = _reject_attribute_conflicts(
         linked_items,
         settings,
@@ -972,6 +1072,11 @@ def reid_camera_links(
 
     links = [
         ReidCameraLink(
+            track_id=item.track_id,
+            first_seen=item.first_seen,
+            last_seen=item.last_seen,
+            track_anchor_crop_id=item.track_anchor_crop_id,
+            cover_crop_url=item.cover_crop_url,
             camera_id=item.camera_id,
             camera_name=item.camera_name,
             location_name=item.location_name,
@@ -1037,3 +1142,99 @@ def reid_rebuild(
     except VectorIndexError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return ReidRebuildResponse(**result)
+
+
+@router.put("/crops/{crop_id}/association")
+def review_association(
+    crop_id: uuid.UUID, payload: ReidReviewRequest, db: DBSession, settings: AppSettings
+):
+    from app.services.reid_timeline import save_review
+
+    return save_review(
+        db,
+        settings,
+        crop_id,
+        payload.candidate_crop_id,
+        payload.state,
+        payload.note,
+        payload.evidence.model_dump(exclude_unset=True) if payload.evidence else {},
+    )
+
+
+@router.get("/crops/{crop_id}/timeline")
+def reviewed_timeline(crop_id: uuid.UUID, db: DBSession, settings: AppSettings):
+    from app.services.reid_timeline import timeline
+
+    return timeline(db, settings, crop_id)
+
+
+@router.get("/crops/{crop_id}/association-history")
+def association_history(crop_id: uuid.UUID, candidate_crop_id: uuid.UUID, db: DBSession):
+    from app.models.reid import ReidAssociationReview as Review
+    from app.services.reid_timeline import appearance
+
+    left, right = sorted((appearance(db, crop_id)[0], appearance(db, candidate_crop_id)[0]))
+    revisions = db.scalars(
+        select(Review)
+        .where(Review.left_key == left, Review.right_key == right)
+        .order_by(Review.id.desc())
+        .limit(200)
+    )
+    return [
+        {
+            "revision": row.id,
+            "state": row.state,
+            "note": row.note,
+            "model_version": row.model_version,
+            "query_crop_id": row.query_crop_id,
+            "candidate_crop_id": row.candidate_crop_id,
+            "evidence": row.evidence,
+            "at": row.created_at,
+        }
+        for row in revisions
+    ]
+
+
+@router.get("/cameras/index-coverage")
+def camera_index_coverage(db: DBSession, settings: AppSettings):
+    """Show actual SQL coverage markers per camera, scoped to the active embedding space."""
+    from sqlalchemy import and_, case, func
+
+    from app.models.media import Image
+    from app.models.vectors import VLEmbedding
+    from app.services.index_identity import reid_index_fingerprint
+
+    camera = func.coalesce(PersonCrop.camera_id, Image.camera_id)
+    captured = func.coalesce(PersonCrop.captured_at, Image.captured_at)
+    stmt = (
+        select(
+            camera,
+            func.count(PersonCrop.id),
+            func.count(VLEmbedding.id),
+            func.max(case((VLEmbedding.id.is_not(None), captured))),
+        )
+        .select_from(PersonCrop)
+        .join(Image, Image.id == PersonCrop.image_id)
+        .outerjoin(
+            VLEmbedding,
+            and_(
+                VLEmbedding.object_id == PersonCrop.id,
+                VLEmbedding.object_type == REID_OBJECT_TYPE,
+                VLEmbedding.embedding_model == reid_index_fingerprint(settings),
+                VLEmbedding.embedding_dim == settings.reid_embedding_dim,
+            ),
+        )
+        .where(camera.is_not(None))
+        .group_by(camera)
+    )
+    return {
+        "items": [
+            {
+                "camera_id": key,
+                "indexed": indexed,
+                "pending": total - indexed,
+                "latest_searchable_capture": stamp,
+            }
+            for key, total, indexed, stamp in db.execute(stmt)
+        ]
+    }

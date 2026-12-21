@@ -1,8 +1,8 @@
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, field_validator
 
 from app.schemas.common import ORMModel, SearchFilters
 
@@ -35,6 +35,8 @@ class PersonCropRead(ORMModel):
 class VideoPlaybackRead(BaseModel):
     """A verified stored-video location, or an explicit reason playback is unavailable."""
 
+    recording_segment_id: uuid.UUID | None = None
+    time_basis: str = "unknown"
     available: bool
     source_type: str
     video_url: str | None = None
@@ -63,6 +65,7 @@ class VisualSearchRequest(BaseModel):
 
 
 class ImageSearchRequest(BaseModel):
+    source_crop_id: uuid.UUID | None = None
     image_id: uuid.UUID
     top_k: int = Field(default=20, ge=1, le=100)
     target: str = "person_crop"
@@ -96,6 +99,21 @@ class SearchResponse(BaseModel):
 
 
 class ObservationIndexItem(ORMModel):
+    track_id: uuid.UUID | None = None
+    stream_session_id: uuid.UUID | None = None
+    first_seen: datetime | None = None
+    last_seen: datetime | None = None
+    first_crop_id: uuid.UUID | None = None
+    last_crop_id: uuid.UUID | None = None
+    best_crop_id: uuid.UUID | None = None
+    member_crop_ids: list[uuid.UUID] = []
+    received_at: datetime | None = None
+    source_at: datetime | None = None
+    source_offset_seconds: float | None = None
+    source_first_seen: datetime | None = None
+    source_last_seen: datetime | None = None
+    source_time_basis: str | None = None
+    time_basis: str = "unknown"
     id: uuid.UUID
     crop_id: uuid.UUID
     image_id: uuid.UUID | None = None
@@ -171,7 +189,35 @@ class VideoStreamCountingLineUpdate(BaseModel):
     counting_line: CountingLineConfig | None = None
 
 
+class StreamPipelineHealthRead(ORMModel):
+    last_capture_at: datetime | None = None
+    last_detection_at: datetime | None = None
+    last_ingest_at: datetime | None = None
+    capture_ms: float | None = None
+    detection_ms: float | None = None
+    ingest_ms: float | None = None
+    stage: str
+    skipped_detection_frames: int = 0
+    last_skip_reason: str | None = None
+    error_stage: str | None = None
+    error: str | None = None
+
+    @field_validator("last_capture_at", "last_detection_at", "last_ingest_at")
+    @classmethod
+    def utc_health_stamp(cls, value: datetime | None) -> datetime | None:
+        return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
+
+
+class StreamSamplingBudgetRead(ORMModel):
+    motion_enabled: bool = False
+    motion_threshold: float = Field(default=3, ge=0, le=255)
+    full_frame_interval_seconds: float = Field(default=30, ge=1, le=3600)
+    detection_budget_ms_per_minute: float = Field(default=0, ge=0, le=60000)
+
+
 class VideoStreamRead(ORMModel):
+    sampling_budget: StreamSamplingBudgetRead | None = None
+    pipeline_health: StreamPipelineHealthRead | None = None
     id: uuid.UUID
     name: str
     stream_url: str
@@ -226,3 +272,23 @@ class VideoProcessResponse(BaseModel):
     counting_events_created: int
     image_ids: list[uuid.UUID]
     crop_ids: list[uuid.UUID]
+
+
+class CameraRecordingCreate(BaseModel):
+    camera_id: uuid.UUID
+    video_url: str
+    start_at: datetime
+    end_at: datetime
+    # An operator must declare the clock used by the manifest.
+    time_basis: Literal["received", "source"]
+    clock_offset_seconds: float = Field(default=0, allow_inf_nan=False)
+    expires_at: datetime | None = None
+
+
+class CameraRecordingRead(CameraRecordingCreate, ORMModel):
+    id: uuid.UUID
+
+
+class VideoStreamSamplingUpdate(BaseModel):
+    frame_interval_seconds: float | None = Field(default=None, ge=0.2, le=3600)
+    reconnect_interval_seconds: int | None = Field(default=None, ge=1, le=300)

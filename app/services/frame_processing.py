@@ -135,11 +135,17 @@ class YoloPersonDetector(PersonDetector):
         self.device = device or None
 
     def detect(self, image_path: Path) -> list[Detection]:
+        return self._detect(image_path, include_vehicles=False)
+
+    def detect_all(self, image_path: Path) -> list[Detection]:
+        return self._detect(image_path, include_vehicles=True)
+
+    def _detect(self, image_path: Path, *, include_vehicles: bool) -> list[Detection]:
         if not self._is_readable_image(image_path):
             return []
         results = self.model.predict(
             source=str(image_path),
-            classes=[0],
+            classes=None if include_vehicles else [0],
             conf=self.confidence,
             imgsz=self.image_size,
             device=self.device,
@@ -153,6 +159,12 @@ class YoloPersonDetector(PersonDetector):
 
         detections: list[Detection] = []
         for box in boxes:
+            from app.services.focusai_pipeline import VEHICLES
+
+            class_id = int(box.cls[0].item()) if box.cls is not None else 0
+            label = results[0].names.get(class_id, "person" if class_id == 0 else "other")
+            if label != "person" and label not in VEHICLES:
+                continue
             x1, y1, x2, y2 = [int(value) for value in box.xyxy[0].tolist()]
             confidence = float(box.conf[0].item()) if box.conf is not None else 0.0
             detections.append(
@@ -164,7 +176,7 @@ class YoloPersonDetector(PersonDetector):
                         "height": max(1, y2 - y1),
                     },
                     confidence=confidence,
-                    label="person",
+                    label=label,
                 )
             )
         return detections
@@ -195,6 +207,12 @@ class YoloServicePersonDetector(PersonDetector):
         self.timeout_seconds = timeout_seconds
 
     def detect(self, image_path: Path) -> list[Detection]:
+        return self._detect(image_path, include_vehicles=False)
+
+    def detect_all(self, image_path: Path) -> list[Detection]:
+        return self._detect(image_path, include_vehicles=True)
+
+    def _detect(self, image_path: Path, *, include_vehicles: bool) -> list[Detection]:
         payload = json.dumps(
             {
                 "task": "det",
@@ -233,13 +251,20 @@ class YoloServicePersonDetector(PersonDetector):
         for item in raw_boxes:
             if not isinstance(item, dict):
                 continue
-            if not self._is_person_item(item):
+            from app.services.focusai_pipeline import VEHICLES
+
+            label = str(
+                item.get("label") or item.get("class_name") or item.get("name") or ""
+            ).lower()
+            if self._is_person_item(item):
+                label = "person"
+            elif not include_vehicles or label not in VEHICLES:
                 continue
             bbox = self._parse_bbox(item.get("bbox"), width, height)
             if bbox is None:
                 continue
             confidence = self._parse_confidence(item)
-            detections.append(Detection(bbox=bbox, confidence=confidence, label="person"))
+            detections.append(Detection(bbox=bbox, confidence=confidence, label=label))
         return detections
 
     def _is_person_item(self, item: dict[str, object]) -> bool:
@@ -330,8 +355,37 @@ def _cached_yolo_detector(
     )
 
 
+
+class FocusAIPersonDetector(PersonDetector):
+    def __init__(self, settings: Settings) -> None:
+        from app.services.t04_retrieval import T04Models, pilot_directory
+
+        root = pilot_directory()
+        if root is None:
+            raise ValueError("SIGHTINDEX_T04_PILOT_DIR is required for the FocusAI detector")
+        self.root = root
+        self.device = T04Models(root).device
+        self.size = settings.yolo_image_size if settings.yolo_image_size in (320, 384) else 384
+
+    def detect(self, image_path: Path) -> list[Detection]:
+        from app.services.focusai_pipeline import detect_objects
+        from app.services.t04_retrieval import load_pixels
+
+        detections = detect_objects(load_pixels(image_path), self.root, self.device, self.size)
+        result = []
+        for item in detections:
+            left, top, right, bottom = item.rect
+            result.append(Detection(
+                {"x": left, "y": top, "width": right-left, "height": bottom-top},
+                item.confidence, label=item.label,
+            ))
+        return result
+
+
 def create_person_detector(settings: Settings) -> PersonDetector:
     detector_name = settings.person_detector.lower()
+    if detector_name == "focusai":
+        return FocusAIPersonDetector(settings)
     if detector_name == "whole_frame":
         return WholeFramePersonDetector()
     if detector_name == "hog":
@@ -367,7 +421,8 @@ class FrameProcessingService:
         self.detector = detector or create_person_detector(settings)
 
     def detect_image_path(self, image_path: Path) -> list[Detection]:
-        return self.detector.detect(image_path)
+        detect = getattr(self.detector, "detect_all", self.detector.detect)
+        return detect(image_path)
 
     def quality_filter_detections(
         self,
@@ -375,11 +430,26 @@ class FrameProcessingService:
         frame_width: int | None = None,
         frame_height: int | None = None,
     ) -> list[Detection]:
-        return [
+        kept = [
             detection
             for detection in detections
-            if self._is_quality_detection(detection, frame_width, frame_height)
+            if detection.label == "person"
+            and self._is_quality_detection(detection, frame_width, frame_height)
         ]
+        if not frame_width or not frame_height or len(kept) < 2:
+            return kept
+        # Prefer complete subjects over narrow fragments at the image boundary.
+        def fragment(detection):
+            box = detection.bbox
+            width, height = box["width"], box["height"]
+            x, y = box.get("x", 0), box.get("y", 0)
+            horizontal = x <= 1 or x + width >= frame_width - 1
+            return (horizontal and width < 0.2 * height) or (
+                y <= 1 and y + height < frame_height * 0.65
+            )
+
+        complete = [item for item in kept if not fragment(item)]
+        return complete or kept
 
     def process_image(
         self,
@@ -413,11 +483,15 @@ class FrameProcessingService:
             )
             if image.processed_at is not None or existing:
                 image.processed_at = image.processed_at or datetime.now(UTC)
+                finalize = self.db.info.get("stream_frame_finalize")
+                if finalize is not None:
+                    finalize(existing)
                 self.db.commit()
                 return existing
             raw_detections = (
-                detections if detections is not None else self.detector.detect(image_path)
+                detections if detections is not None else self.detect_image_path(image_path)
             )
+            self._persist_vehicle_observations(image, image_path, raw_detections, created_crop_urls)
             frame_width, frame_height = self._read_image_size(image.image_url)
             image_detections = self.quality_filter_detections(
                 raw_detections, frame_width, frame_height
@@ -455,6 +529,17 @@ class FrameProcessingService:
                     location_id=image.location_id,
                     captured_at=image.captured_at,
                 )
+                if self.settings.person_detector.lower() == "focusai":
+                    from app.services.t04_attributes import clothing_attributes
+                    from app.services.t04_retrieval import T04Models, load_pixels, pilot_directory
+
+                    try:
+                        crop.attributes = clothing_attributes(
+                            T04Models(pilot_directory()),
+                            load_pixels(self._resolve_data_url(crop_url)),
+                        )
+                    except (OSError, RuntimeError):
+                        crop.attributes = {"source": "t04", "status": "model_unavailable"}
                 self.db.add(crop)
                 crops.append(crop)
             if crops:
@@ -470,6 +555,11 @@ class FrameProcessingService:
                 enqueued = self._enqueue_index_jobs(image, crops)
             else:
                 enqueued = False
+            # The stream owner must attach track members and counting events before this
+            # commit, so a finalizer failure rolls back the crop/outbox/files together.
+            finalize = self.db.info.get("stream_frame_finalize")
+            if finalize is not None:
+                finalize(crops)
             self.db.commit()
         except Exception:
             self.db.rollback()
@@ -502,6 +592,47 @@ class FrameProcessingService:
         if self.settings.vector_index_on_ingest and crops:
             self._try_index_crops(crops)
         return crops
+
+    def _persist_vehicle_observations(self, image, image_path, detections, created_urls):
+        from app.models.vehicle_observations import VehicleObservation
+        from app.services.focusai_pipeline import VEHICLES
+        from app.services.t04_attributes import classify
+        from app.services.t04_retrieval import T04Models, load_pixels, pilot_directory
+
+        root = pilot_directory()
+        for detection in detections:
+            if detection.label not in VEHICLES:
+                continue
+            crop_url = self._create_crop_file(image_path, detection)
+            if crop_url is None:
+                continue
+            created_urls.append(crop_url)
+            attributes = {"domestic_ocr_available": False, "source": "t04",
+                          "ocr_notice": "缺少国内完整车牌 OCR 适配模型"}
+            if root is not None:
+                photo = load_pixels(self._resolve_data_url(crop_url))
+                models = T04Models(root)
+                try:
+                    attributes.update(classify(models, photo, ("vehicle-color", "vehicle-utility")))
+                except (OSError, RuntimeError):
+                    attributes["classification_status"] = "model_unavailable"
+                try:
+                    from app.services.t04_retrieval import PLATE_ALPHABET
+                    attributes["plates"] = models.plates(photo, PLATE_ALPHABET)
+                    attributes["domestic_ocr_available"] = any(
+                        plate.get("domestic_text") for plate in attributes["plates"]
+                    )
+                    if attributes["domestic_ocr_available"]:
+                        attributes["ocr_notice"] = "国内整牌来自配置的适配服务，需人工核验"
+                except (OSError, RuntimeError):
+                    attributes["plate_status"] = "model_unavailable"
+            else:
+                attributes["classification_status"] = "model_unavailable"
+            self.db.add(VehicleObservation(
+                image_id=image.id, camera_id=image.camera_id, location_id=image.location_id,
+                captured_at=image.captured_at, crop_url=crop_url, label=detection.label,
+                confidence=detection.confidence, bbox=detection.bbox, attributes=attributes,
+            ))
 
     def _remove_data_file(self, url: str | None) -> None:
         if not url:
@@ -811,12 +942,14 @@ class FrameProcessingService:
         self.db.flush()
         crop_targets = [
             target
-            for target in (REID_OBJECT_TYPE, "person_crop")
+            for target in (REID_OBJECT_TYPE, "person_crop", "mobileclip_person_crop")
             if vector_index_queue.target_enabled(target, self.settings)
         ]
         requests: list[tuple[str, uuid.UUID]] = []
-        if vector_index_queue.target_enabled("image", self.settings):
-            requests.append(("image", image.id))
+        requests.extend(
+            (target, image.id) for target in ("image", "mobileclip_image")
+            if vector_index_queue.target_enabled(target, self.settings)
+        )
         requests.extend((target, crop.id) for crop in crops for target in crop_targets)
         enqueued = vector_index_queue.enqueue_many_in_session(self.db, requests, self.settings)
         try:

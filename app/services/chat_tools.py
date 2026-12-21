@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import re
 import uuid
-from dataclasses import dataclass
-from datetime import datetime, time
+from dataclasses import dataclass, field
+from datetime import datetime, time, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from app.config.settings import Settings
@@ -32,6 +33,8 @@ class ChatToolContext:
     structured_search: StructuredSearchService
     statistics: StatisticsService
     request_context: dict[str, Any]
+    _person_matches: dict[str, list[Person]] = field(default_factory=dict, init=False)
+    _person_conflicts: set[str] = field(default_factory=set, init=False)
 
     def local_timezone(self) -> ZoneInfo:
         try:
@@ -45,24 +48,116 @@ class ChatToolContext:
         today = datetime.now(self.local_timezone()).date()
         return datetime.combine(today, time.min, tzinfo=self.local_timezone())
 
-    def mentioned_person(self, message: str) -> Person | None:
-        people = list(self.db.scalars(select(Person).order_by(Person.created_at.desc()).limit(200)))
-        for person in people:
-            if person.name and person.name in message:
-                return person
-            if person.employee_no and person.employee_no in message:
-                return person
-        return None
+    def visual_filters(self, message: str) -> SearchFilters:
+        start = self.message_start_time(message)
+        end = None
+        if any(word in message for word in ("上午", "早上")):
+            day = datetime.now(self.local_timezone()).date()
+            if "昨天" in message:
+                day -= timedelta(days=1)
+            start = datetime.combine(day, time.min, tzinfo=self.local_timezone())
+            end = datetime.combine(day, time(12), tzinfo=self.local_timezone()) - timedelta(
+                microseconds=1
+            )
+        return SearchFilters(start_time=start, end_time=end)
+
+    def mentioned_people(self, message: str) -> list[Person]:
+        if message in self._person_matches:
+            return self._person_matches[message]
+
+        text = message.lower()
+        # Both functions match literal substrings (unlike LIKE, where % and _ are wildcards).
+        position = func.strpos if self.db.get_bind().dialect.name == "postgresql" else func.instr
+        people = list(
+            self.db.scalars(
+                select(Person)
+                .where(
+                    or_(
+                        (Person.name != "")
+                        & (position(literal(text), func.lower(Person.name)) > 0),
+                        (Person.employee_no != "")
+                        & (position(literal(text), func.lower(Person.employee_no)) > 0),
+                    )
+                )
+                .order_by(Person.name, Person.department, Person.employee_no, Person.id)
+            )
+        )
+        names = {
+            person.name.lower() for person in people if person.name and person.name.lower() in text
+        }
+        spans = [
+            (match.start(), match.end(), name)
+            for name in names
+            for match in re.finditer(re.escape(name), text)
+        ]
+        matched_names = {
+            name
+            for start, end, name in spans
+            if not any(
+                other_start <= start and end <= other_end and other_name != name
+                for other_start, other_end, other_name in spans
+            )
+        }
+        by_name = [person for person in people if person.name.lower() in matched_names]
+        by_number = [
+            person
+            for person in people
+            if person.employee_no
+            and re.search(
+                rf"(?<![a-z0-9]){re.escape(person.employee_no.lower())}(?![a-z0-9])", text
+            )
+        ]
+        if by_number and by_name:
+            overlap = [person for person in by_name if person in by_number]
+            if not overlap:
+                self._person_conflicts.add(message)
+            matches = overlap or list(dict.fromkeys([*by_name, *by_number]))
+        else:
+            matches = by_number or by_name
+        self._person_matches[message] = matches
+        return matches
+
+    def resolve_person(self, message: str, tool_name: str) -> Person | ChatResponse:
+        people = self.mentioned_people(message)
+        chosen_id = self.request_context.get("selected_person_id")
+        if chosen_id is not None:
+            selected = _uuid_from_context(chosen_id)
+            for person in people:
+                if person.id == selected:
+                    return person
+        elif len(people) == 1:
+            return people[0]
+        if not people:
+            return ChatResponse(answer="当前人员库里没有找到匹配的人员。", tool_name=tool_name)
+        if message in self._person_conflicts:
+            prompt = "姓名和工号指向不同人员，请确认你要查询的人。"
+        elif len(people) > 1:
+            prompt = "匹配到多位人员，请选择你要查询的人。"
+        else:
+            prompt = "请确认你要查询的人员。"
+        return ChatResponse(
+            answer=prompt,
+            tool_name=tool_name,
+            data={
+                "person_choices": [
+                    {
+                        "id": str(person.id),
+                        "name": person.name,
+                        "department": person.department,
+                        "employee_no": person.employee_no,
+                    }
+                    for person in people
+                ]
+            },
+        )
 
 
 class ChatTool(Protocol):
     name: str
 
-    def can_handle(self, message: str, context: ChatToolContext) -> bool:
-        ...
+    def can_handle(self, message: str, context: ChatToolContext) -> bool: ...
 
-    def run(self, message: str, context: ChatToolContext) -> ChatResponse:
-        ...
+    def run(self, message: str, context: ChatToolContext) -> ChatResponse: ...
 
 
 class StreamStatusTool:
@@ -107,20 +202,52 @@ class StreamStatusTool:
         )
 
 
+class PersonProfileTool:
+    name = "person_profile"
+
+    def can_handle(self, message: str, context: ChatToolContext) -> bool:
+        profile_tokens = ("哪个部门", "什么部门", "所属部门", "工号是多少", "的工号")
+        return any(token in message for token in profile_tokens) and bool(
+            context.mentioned_people(message)
+        )
+
+    def run(self, message: str, context: ChatToolContext) -> ChatResponse:
+        person = context.resolve_person(message, self.name)
+        if isinstance(person, ChatResponse):
+            return person
+        facts = []
+        if "部门" in message:
+            facts.append(f"部门：{person.department or '未登记'}")
+        if "工号" in message:
+            facts.append(f"工号：{person.employee_no or '未登记'}")
+        return ChatResponse(
+            answer=f"{person.name} · " + "；".join(facts),
+            tool_name=self.name,
+            data={
+                "person": {
+                    "id": str(person.id),
+                    "name": person.name,
+                    "department": person.department,
+                    "employee_no": person.employee_no,
+                }
+            },
+        )
+
+
 class PersonTrajectoryTool:
     name = "person_trajectory"
 
     def can_handle(self, message: str, context: ChatToolContext) -> bool:
-        if context.mentioned_person(message) is None:
+        if not context.mentioned_people(message):
             return False
         lower_message = message.lower()
         tokens = ("轨迹", "在哪", "在哪里", "出现", "经过", "看到", "trajectory", "where")
         return any(token in lower_message for token in tokens)
 
     def run(self, message: str, context: ChatToolContext) -> ChatResponse:
-        person = context.mentioned_person(message)
-        if person is None:
-            return ChatResponse(answer="没有匹配到人员。", tool_name=self.name)
+        person = context.resolve_person(message, self.name)
+        if isinstance(person, ChatResponse):
+            return person
 
         mode = self._trajectory_mode(message)
         start_time = context.message_start_time(message)
@@ -203,81 +330,53 @@ class PersonAttendanceTool:
         )
         if not any(token in lower_message for token in attendance_tokens):
             return False
-        return context.mentioned_person(message) is not None or _looks_like_named_person_query(
-            message
-        )
+        return bool(context.mentioned_people(message)) or _looks_like_named_person_query(message)
 
     def run(self, message: str, context: ChatToolContext) -> ChatResponse:
         if self._asks_earliest_person(message):
             return self._run_earliest_person(message, context)
 
-        person = context.mentioned_person(message)
-        if person is None:
-            return ChatResponse(answer="没有匹配到人员。", tool_name=self.name)
+        person = context.resolve_person(message, self.name)
+        if isinstance(person, ChatResponse):
+            return person
 
         intent = self._intent(message)
-        start_time = self._start_time(message, context)
+        start_time, end_time, time_scope = self._time_range(message, context)
         service = PersonService(context.db, context.settings)
-        points = service.trajectory(
-            person=person,
-            limit=200,
-            start_time=start_time,
-            mode="face",
+        count, first, last, points = service.attendance_summary(
+            person, start_time, end_time, latest_first=intent == "latest"
         )
-        mode = "face"
-        if not points and self._should_use_vector_fallback(message):
-            points = service.trajectory(
-                person=person,
-                limit=200,
-                start_time=start_time,
-                mode="all",
-            )
-            mode = "all"
-        ascending_points = sorted(points, key=lambda point: point.recognized_at)
-        descending_points = sorted(points, key=lambda point: point.recognized_at, reverse=True)
-        if intent == "latest":
-            ordered_points = descending_points
-            selected = ordered_points[0] if ordered_points else None
-        else:
-            ordered_points = ascending_points
-            selected = ordered_points[0] if ordered_points else None
-
+        selected = last if intent == "latest" else first
         person_profile = _person_profile(person)
-        items = [_trajectory_point_item(point) for point in ordered_points[:20]]
         source = _trajectory_source(points)
-        time_scope = "今天" if start_time else "最近"
         result = {
             "person": person_profile,
             "time_scope": time_scope,
             "source": source,
-            "appearance_count": len(points),
+            "appearance_count": count,
             "selected_appearance": _trajectory_point_item(selected) if selected else None,
-            "first_appearance": (
-                _trajectory_point_item(ascending_points[0]) if ascending_points else None
-            ),
-            "last_appearance": (
-                _trajectory_point_item(descending_points[0]) if descending_points else None
-            ),
-            "items": items,
+            "first_appearance": _trajectory_point_item(first) if first else None,
+            "last_appearance": _trajectory_point_item(last) if last else None,
+            "items": [_trajectory_point_item(point) for point in points],
         }
         params = {
             "person_id": str(person.id),
             "person_name": person.name,
-            "mode": mode,
-            "limit": 200,
+            "mode": "face",
+            "limit": 20,
             "intent": intent,
             "start_time": start_time.isoformat() if start_time else None,
         }
         if selected is None:
             answer = (
                 f"没有查到 {person.name}{_person_profile_clause(person_profile)} "
-                f"{time_scope}的到岗或出现记录。"
+                f"{time_scope}的摄像头识别记录。"
             )
         elif intent == "count":
             profile_clause = _person_profile_clause(person_profile)
             answer = (
                 f"{person.name}{profile_clause} {time_scope}共检索到 "
-                f"{len(points)} 条出现记录；"
+                f"{count} 条出现记录；"
                 f"来源：{_source_label(source)}。"
             )
         elif intent == "presence":
@@ -289,7 +388,7 @@ class PersonAttendanceTool:
                 f"{person.name}{profile_clause} {time_scope}有出现记录，"
                 f"首次出现时间是 {first_time}；{location_clause}"
                 f"来源：{_match_source_label(selected.match_source)}，"
-                f"共检索到 {len(points)} 条轨迹。"
+                f"共检索到 {count} 条轨迹。"
             )
         elif intent == "latest":
             latest_time = _format_local_datetime(selected.recognized_at, context)
@@ -300,7 +399,7 @@ class PersonAttendanceTool:
                 f"{person.name}{profile_clause} {time_scope}最后一次出现时间是 "
                 f"{latest_time}；{location_clause}"
                 f"来源：{_match_source_label(selected.match_source)}，"
-                f"共检索到 {len(points)} 条轨迹。"
+                f"共检索到 {count} 条轨迹。"
             )
         else:
             first_time = _format_local_datetime(selected.recognized_at, context)
@@ -308,10 +407,25 @@ class PersonAttendanceTool:
             location_clause = f"地点：{location_text}，" if location_text else ""
             profile_clause = _person_profile_clause(person_profile)
             answer = (
-                f"{person.name}{profile_clause} {time_scope}最早出现时间是 "
+                f"{person.name}{profile_clause} {time_scope}首次被摄像头识别的时间是 "
                 f"{first_time}；{location_clause}"
                 f"来源：{_match_source_label(selected.match_source)}，"
-                f"共检索到 {len(points)} 条轨迹。"
+                f"共检索到 {count} 条轨迹。"
+            )
+        if selected is not None and selected.time_basis == "received":
+            from app.models.media import TrackMember
+
+            source_at = (
+                context.db.scalar(
+                    select(TrackMember.source_at).where(TrackMember.crop_id == selected.crop_id)
+                )
+                if selected.crop_id
+                else None
+            )
+            answer += (
+                " 时间依据为平台接收时间；源时刻另存于观察记录。"
+                if source_at is not None
+                else " 时间依据为平台接收时间；摄像头源时刻未提供。"
             )
         return ChatResponse(
             answer=answer,
@@ -322,59 +436,43 @@ class PersonAttendanceTool:
         )
 
     def _run_earliest_person(self, message: str, context: ChatToolContext) -> ChatResponse:
-        start_time = self._start_time(message, context)
-        people = list(
-            context.db.scalars(select(Person).order_by(Person.created_at.desc()).limit(50))
-        )
-        candidates: list[tuple[datetime, Person, Any, list[Any]]] = []
+        start_time, end_time, time_scope = self._time_range(message, context)
         service = PersonService(context.db, context.settings)
-        for person in people:
-            points = service.trajectory(
-                person=person,
-                limit=100,
-                start_time=start_time,
-                mode="face",
-            )
-            if not points:
-                continue
-            earliest = min(points, key=lambda point: point.recognized_at)
-            candidates.append((earliest.recognized_at, person, earliest, points))
-
-        candidates.sort(key=lambda item: item[0])
-        time_scope = "今天" if start_time else "最近"
+        person_ids, total = service.earliest_attendance_person_ids(start_time, end_time)
+        candidates = []
         items = []
-        for _recognized_at, person, point, points in candidates[:10]:
-            item = _trajectory_point_item(point)
-            item["appearance_count"] = len(points)
-            item["source"] = _trajectory_source(points)
-            item["person"] = _person_profile(person)
+        for person_id in person_ids:
+            person = service.get(person_id)
+            if person is None:
+                continue
+            count, first, _, _ = service.attendance_summary(person, start_time, end_time, limit=1)
+            if first is None:
+                continue
+            profile = _person_profile(person)
+            candidates.append((first, profile, count))
+            item = _trajectory_point_item(first)
+            item.update(appearance_count=count, source="face", person=profile)
             items.append(item)
 
-        result = {
-            "time_scope": time_scope,
-            "items": items,
-            "appearance_count": sum(len(points) for _time, _person, _point, points in candidates),
-        }
+        result = {"time_scope": time_scope, "items": items, "appearance_count": total}
         params = {
             "mode": "face",
-            "limit": 100,
-            "people_limit": 50,
+            "limit": 10,
             "intent": "earliest_person",
             "start_time": start_time.isoformat() if start_time else None,
         }
         if not candidates:
-            answer = f"没有查到任何人员{time_scope}的到岗记录。"
+            answer = f"没有查到任何人员{time_scope}的摄像头识别记录。"
         else:
-            _recognized_at, person, point, points = candidates[0]
+            point, profile, count = candidates[0]
             first_time = _format_local_datetime(point.recognized_at, context)
-            profile = _person_profile(person)
             location_text = _trajectory_location_text(point)
             location_clause = f"地点：{location_text}，" if location_text else ""
             answer = (
-                f"{time_scope}最早到岗的是 {person.name}{_person_profile_clause(profile)}，"
-                f"时间是 {first_time}；{location_clause}"
+                f"{time_scope}最早被摄像头识别的是 {profile['name']}"
+                f"{_person_profile_clause(profile)}，时间是 {first_time}；{location_clause}"
                 f"来源：{_match_source_label(point.match_source)}，"
-                f"该人员共检索到 {len(points)} 条轨迹。"
+                f"该人员共有 {count} 条识别记录。"
             )
         return ChatResponse(
             answer=answer,
@@ -401,35 +499,40 @@ class PersonAttendanceTool:
             return "presence"
         return "earliest"
 
-    def _should_use_vector_fallback(self, message: str) -> bool:
+    def _time_range(
+        self, message: str, context: ChatToolContext
+    ) -> tuple[datetime | None, datetime | None, str]:
         lower_message = message.lower()
-        return any(
+        timezone = context.local_timezone()
+        today = datetime.now(timezone).date()
+        if "昨天" in message or "yesterday" in lower_message:
+            day, label = today - timedelta(days=1), "昨天"
+        elif any(
             token in lower_message
-            for token in ("向量", "vector", "人脸 + 向量", "人脸+向量")
+            for token in (
+                "今天",
+                "上班",
+                "到岗",
+                "来了吗",
+                "有没有来",
+                "几点来",
+                "几点到",
+                "today",
+                "attendance",
+                "arrival",
+                "check in",
+                "clock in",
+                "work time",
+            )
+        ):
+            day, label = today, "今天"
+        else:
+            return None, None, "最近"
+        return (
+            datetime.combine(day, time.min, tzinfo=timezone),
+            datetime.combine(day + timedelta(days=1), time.min, tzinfo=timezone),
+            label,
         )
-
-    def _start_time(self, message: str, context: ChatToolContext) -> datetime | None:
-        if start_time := context.message_start_time(message):
-            return start_time
-        lower_message = message.lower()
-        today_tokens = (
-            "上班",
-            "到岗",
-            "来了吗",
-            "有没有来",
-            "几点来",
-            "几点到",
-            "today",
-            "attendance",
-            "arrival",
-            "check in",
-            "clock in",
-            "work time",
-        )
-        if any(token in lower_message for token in today_tokens):
-            today = datetime.now(context.local_timezone()).date()
-            return datetime.combine(today, time.min, tzinfo=context.local_timezone())
-        return None
 
 
 class RecentRecognitionsTool:
@@ -679,16 +782,101 @@ class CountEventsTool:
         )
 
 
+class FocusAIFrameTool:
+    name = "focusai_frame"
+
+    def can_handle(self, message: str, context: ChatToolContext) -> bool:
+        normalized = message.lower()
+        has_image = _uuid_from_context(context.request_context.get("last_image_id")) is not None
+        return has_image and any(
+            word in normalized
+            for word in (
+                "图里有什么",
+                "图中有什么",
+                "图片有什么",
+                "分析这张",
+                "检测这张",
+                "focusai",
+            )
+        )
+
+    def run(self, message: str, context: ChatToolContext) -> ChatResponse:
+        from app.services.focusai_pipeline import FocusAIAnalyzer
+        from app.services.t04_retrieval import load_pixels, media_path, pilot_directory
+
+        root = pilot_directory()
+        image_id = _uuid_from_context(context.request_context.get("last_image_id"))
+        image = context.db.get(Image, image_id) if image_id is not None else None
+        path = media_path(context.settings.data_dir, image.image_url) if image else None
+        if root is None:
+            return ChatResponse(
+                answer="图片分析模型未配置。", data={"items": []}, tool_name=self.name
+            )
+        if path is None:
+            return ChatResponse(
+                answer="先上传一张图片，再发「用 FocusAI 分析这张图」。",
+                data={"items": []},
+                tool_name=self.name,
+            )
+        try:
+            analysis = FocusAIAnalyzer(root).process(load_pixels(path), 0.0)
+        except (OSError, RuntimeError, ValueError):
+            return ChatResponse(
+                answer="FocusAI 模型或图片暂不可用。",
+                data={"items": []},
+                tool_name=self.name,
+            )
+        observations = analysis["observations"]
+        people = sum(item["group"] == "person" for item in observations)
+        vehicles = sum(item["group"] == "vehicle" for item in observations)
+        summary = f"检测到 {people} 个人、{vehicles} 辆车，共 {len(observations)} 个目标。"
+        return ChatResponse(
+            answer=summary,
+            data={
+                "items": [{"title": summary, "image_url": image.image_url}],
+                "processing_ms": round(analysis["processing_ms"], 1),
+                "observations": [
+                    {key: value for key, value in item.items() if key != "recognition"}
+                    for item in observations
+                ],
+            },
+            tool_name=self.name,
+        )
+
+
 class VisualImageSearchTool:
     name = "visual_image_search"
 
     def can_handle(self, message: str, context: ChatToolContext) -> bool:
+        from app.services.t04_retrieval import model_directory, pilot_directory
+
         lower_message = message.lower()
-        image_tokens = ("刚才", "这张图", "这张图片", "上传", "图片", "image")
-        search_tokens = ("相似", "类似", "找", "搜", "search", "similar")
-        return any(token in lower_message for token in image_tokens) and any(
-            token in lower_message for token in search_tokens
+        if context.settings.reid_enabled and self._asks_for_identity(lower_message):
+            return True
+        root = pilot_directory()
+        if root is None:
+            return False
+        image_tokens = ("刚才", "这张", "这个人", "上传", "图片", "照片", "image")
+        if any(token in lower_message for token in ("车牌", "license plate")):
+            return any(token in lower_message for token in image_tokens)
+        if not (model_directory(root) / "clip-fx16.pt").is_file() and not (
+            self._asks_for_identity(lower_message) and (model_directory(root) / "reid.pt").is_file()
+        ):
+            return False
+        if any(token in lower_message for token in ("脸", "face")) and "t04" not in lower_message:
+            return False
+        return (
+            self._asks_for_identity(lower_message)
+            or any(
+                token in lower_message
+                for token in ("相似", "类似", "以图搜图", "similar", "找这个人")
+            )
+            and any(token in lower_message for token in image_tokens)
         )
+
+    @staticmethod
+    def _asks_for_identity(message: str) -> bool:
+        return any(token in message for token in ("找这个人", "找同一个人", "人体重识别", "reid"))
 
     def run(self, message: str, context: ChatToolContext) -> ChatResponse:
         image_id = _uuid_from_context(context.request_context.get("last_image_id"))
@@ -707,15 +895,133 @@ class VisualImageSearchTool:
                 ],
             )
 
-        start_time = context.message_start_time(message)
-        filters = SearchFilters(start_time=start_time)
+        from app.services.t04_retrieval import (
+            pilot_directory,
+            read_plates_by_image,
+            search_pilot,
+        )
+
+        filters = context.visual_filters(message)
+        text = message.lower()
+        kind = "mobileclip"
+        if self._asks_for_identity(text):
+            kind = "reid"
+        elif "t04" in text and any(token in text for token in ("脸", "face")):
+            kind = "face"
+        asks_scene = any(word in message for word in ("场景", "画面", "整帧"))
+        asks_person = any(word in message.lower() for word in ("人", "person", "people"))
+        target = (
+            "person_crop" if kind != "mobileclip" or (asks_person and not asks_scene) else "image"
+        )
+        selected_crop_id = _uuid_from_context(context.request_context.get("selected_crop_id"))
+        if selected_crop_id and target == "person_crop":
+            crop = context.db.get(PersonCrop, selected_crop_id)
+            if crop is None or crop.image_id != image_id:
+                return ChatResponse(
+                    answer="选中的抓拍不属于这张图，请重新点选。",
+                    data={"items": []},
+                    tool_name=self.name,
+                )
+        elif target == "person_crop":
+            source_crops = list(
+                context.db.scalars(
+                    select(PersonCrop).where(
+                        PersonCrop.image_id == image_id,
+                    )
+                )
+            )
+            if len(source_crops) > 1:
+                return ChatResponse(
+                    answer="图片中有多个人，请点选要查找的人。",
+                    tool_name=self.name,
+                    data={
+                        "items": [],
+                        "crop_choices": [
+                            {"id": str(crop.id), "crop_url": crop.crop_url} for crop in source_crops
+                        ],
+                    },
+                )
+            if source_crops:
+                selected_crop_id = source_crops[0].id
+        if kind == "reid" and context.settings.reid_enabled and "t04" not in text:
+            from fastapi import HTTPException
+
+            from app.api.reid import find_crop_appearances
+
+            if selected_crop_id is None:
+                return ChatResponse(
+                    answer="这张图还没有可检索的人体抓拍，请先处理图片。",
+                    data={"items": []},
+                    tool_name=self.name,
+                )
+            try:
+                ranked = find_crop_appearances(
+                    context.db, context.settings, selected_crop_id, 10, filters
+                )
+            except HTTPException as exc:
+                return ChatResponse(
+                    answer=f"跨镜找人暂不可用。{exc.detail}",
+                    data={"items": []},
+                    tool_name=self.name,
+                )
+            return ChatResponse(
+                answer=f"找到 {len(ranked.items)} 段可能是同一人的出现记录，可按机位和时间核对。",
+                data=ranked.model_dump(mode="json"),
+                tool_name=self.name,
+                tool_params={"source_crop_id": str(selected_crop_id), "model": ranked.model},
+            )
         request = ImageSearchRequest(
+            source_crop_id=selected_crop_id,
             image_id=image_id,
-            top_k=8,
-            target="person_crop",
+            top_k=10,
+            target=target,
             filters=filters,
         )
-        result = context.search.search_by_image(request)
+        root = pilot_directory()
+        if root is None:
+            return ChatResponse(
+                answer="相似图索引未启用。", data={"items": []}, tool_name=self.name
+            )
+        try:
+            if any(token in text for token in ("车牌", "license plate")):
+                plates = read_plates_by_image(context.db, context.settings, root, image_id)
+                domestic = [
+                    plate["domestic_text"] for plate in plates if plate.get("domestic_text")
+                ]
+                labels = [plate["text"] for plate in plates if plate.get("text")]
+                if domestic:
+                    answer = "国内整牌候选为 " + "、".join(domestic) + "，请人工核验文字与置信度。"
+                else:
+                    answer = (
+                        "英数车牌候选为 " + "、".join(labels)
+                        if labels
+                        else "这张图没有可读的英数车牌。"
+                    )
+                    states = {
+                        plate.get("domestic_ocr", {}).get("status", "not_configured")
+                        for plate in plates
+                    }
+                    from app.services.plate_ocr import domestic_ocr_configured
+
+                    if not domestic_ocr_configured():
+                        answer += " 当前未配置国内完整车牌 OCR 适配服务，无法识别省份汉字。"
+                    elif "timeout" in states:
+                        answer += " 国内车牌 OCR 服务超时，请稍后重试。"
+                    elif not plates:
+                        answer += " 未检测到可定位的车牌，尚未调用国内 OCR。"
+                    else:
+                        answer += " 国内车牌 OCR 服务未返回有效整牌，具体状态请查看结果。"
+                return ChatResponse(
+                    answer=answer, data={"items": [], "plates": plates}, tool_name=self.name
+                )
+            items, _, _ = search_pilot(context.db, context.settings, root, request, kind)
+        except (LookupError, ValueError) as exc:
+            return ChatResponse(answer=str(exc), data={"items": []}, tool_name=self.name)
+        except (OSError, RuntimeError):
+            return ChatResponse(
+                answer="相似图索引暂不可用，请稍后重试。", data={"items": []}, tool_name=self.name
+            )
+        result = SearchResponse(items=items)
         call = ChatToolCall(
             name=self.name,
             params=request.model_dump(mode="json"),
@@ -726,6 +1032,7 @@ class VisualImageSearchTool:
         answer = f"已按最近上传图片做以图搜图，返回 {len(result.items)} 个相似候选{score_text}。"
         data = result.model_dump(mode="json")
         data["source"] = self.name
+        data["model"] = "bpbreid" if kind == "reid" else kind
         data["tool_calls"] = [call.model_dump(mode="json")]
         return ChatResponse(
             answer=answer,
@@ -743,8 +1050,7 @@ class VisualTextSearchTool:
         return True
 
     def run(self, message: str, context: ChatToolContext) -> ChatResponse:
-        start_time = context.message_start_time(message)
-        filters = SearchFilters(start_time=start_time)
+        filters = context.visual_filters(message)
         request = VisualSearchRequest(
             query=message,
             top_k=8,
@@ -792,7 +1098,9 @@ class VisualTextSearchTool:
             result=result.model_dump(mode="json"),
         )
         tool_calls = [tag_call]
-        time_scope = "今天" if start_time else "当前范围"
+        time_scope = (
+            "所选时段" if filters.end_time else ("今天" if filters.start_time else "当前范围")
+        )
         if result.items:
             answer = (
                 f"已按人员或标签关键词检索“{message}”，"
@@ -804,6 +1112,11 @@ class VisualTextSearchTool:
                 "当前支持衣服颜色、裤装颜色、帽子、眼镜、背包、手机、抽烟、"
                 "跌倒、打架、发型、朝向和身材等明确标签。"
             )
+        image_similarity_unavailable = any(
+            word in message for word in ("刚才", "这张", "图片", "照片")
+        ) and any(word in message for word in ("相似", "类似", "以图搜图"))
+        if image_similarity_unavailable:
+            answer = "MobileCLIP 以图搜图未配置；当前仅检索结构化标签。" + answer
         return ChatResponse(
             answer=answer,
             data=_search_response_data(
@@ -811,7 +1124,9 @@ class VisualTextSearchTool:
                 source="label_keyword",
                 conditions=[],
                 tool_calls=tool_calls,
-                vector_status=None,
+                vector_status={"available": False, "reason": "mobileclip_not_configured"}
+                if image_similarity_unavailable
+                else None,
             ),
             tool_name=self.name,
             tool_params=request.model_dump(mode="json"),
@@ -823,8 +1138,11 @@ def default_chat_tools() -> list[ChatTool]:
     return [
         StreamStatusTool(),
         PersonAttendanceTool(),
+        PersonProfileTool(),
         PersonTrajectoryTool(),
         RecentRecognitionsTool(),
+        FocusAIFrameTool(),
+        VisualImageSearchTool(),
         FaceImageSearchTool(),
         FaceSummaryTool(),
         CountEventsTool(),
@@ -864,9 +1182,7 @@ def _person_tags(person: Person) -> list[dict[str, str]]:
         ("status", "状态", person.status),
     )
     return [
-        {"key": key, "label": label, "value": str(value)}
-        for key, label, value in fields
-        if value
+        {"key": key, "label": label, "value": str(value)} for key, label, value in fields if value
     ]
 
 

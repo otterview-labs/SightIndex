@@ -354,6 +354,10 @@ select {
   transition: opacity 180ms ease;
 }
 
+.live-stage img.active {
+  opacity: 1;
+}
+
 .live-stage canvas {
   pointer-events: none;
 }

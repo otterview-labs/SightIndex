@@ -86,7 +86,7 @@ VisualSearchService
 
 ## 以图搜视频扩展
 
-现有 `POST /api/search/by-image` 已接受已入库 `image_id`。第一阶段可新增一个可选字段 `return_mode`：
+当前 `POST /api/search/by-image` 仅定义了 `image_id` 请求字段，仍返回空结果。实现图片向量查询后，可新增可选字段 `return_mode`：
 
 ```json
 {

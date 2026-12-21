@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     DateTime,
     Float,
@@ -71,3 +72,22 @@ class ReidMatchFeedback(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
+
+class ReidAssociationReview(Base):
+    """An explicit, reversible cross-camera link between two observed appearances."""
+
+    __tablename__ = "reid_association_reviews"
+    __table_args__ = (Index("ix_reid_review_pair_revision", "left_key", "right_key", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # A track keeps its key when a new crop becomes its cover or an old member is removed.
+    left_key: Mapped[str] = mapped_column(String(40), index=True)
+    right_key: Mapped[str] = mapped_column(String(40), index=True)
+    query_crop_id: Mapped[uuid.UUID] = mapped_column(GUID())
+    candidate_crop_id: Mapped[uuid.UUID] = mapped_column(GUID())
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    model_version: Mapped[str] = mapped_column(Text, nullable=False)
+    note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

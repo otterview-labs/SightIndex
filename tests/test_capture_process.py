@@ -85,3 +85,55 @@ def test_stop_interrupts_inflight_read_and_reaps_child(monkeypatch):
     finally:
         timer.join()
         capture.release()
+
+
+def test_decoder_metadata_requires_an_absolute_provenanced_clock_and_never_carries_it_forward():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from app.services.capture_process import CaptureProcess
+
+    capture = CaptureProcess.__new__(CaptureProcess)
+    capture._connection = SimpleNamespace(send=lambda _: None)
+    capture._read_timeout = 1
+    packets = iter(
+        [
+            (
+                True,
+                "frame",
+                {
+                    "source_offset_seconds": 3.2,
+                    "source_at": "2026-12-02T09:00:00+08:00",
+                    "source_time_basis": "rtcp_ntp",
+                },
+            ),
+            (
+                True,
+                "frame",
+                {
+                    "source_offset_seconds": 4,
+                    "source_at": "2026-12-02T09:00:00",
+                    "source_time_basis": "rtcp_ntp",
+                },
+            ),
+            (
+                True,
+                "frame",
+                {
+                    "source_offset_seconds": 5,
+                    "source_at": "2026-12-02T09:00:00+08:00",
+                    "source_time_basis": "pts",
+                },
+            ),
+        ]
+    )
+    capture._receive = lambda _: next(packets)
+    assert capture.read() == (True, "frame")
+    assert capture.last_source_at.astimezone(UTC) == datetime(2026, 12, 2, 1, tzinfo=UTC)
+    assert (
+        capture.last_source_time_basis == "rtcp_ntp" and capture.last_source_offset_seconds == 3.2
+    )
+    capture.read()
+    assert capture.last_source_at is None and capture.last_source_time_basis is None
+    capture.read()
+    assert capture.last_source_at is None and capture.last_source_time_basis is None

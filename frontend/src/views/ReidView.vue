@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
+import { api, jsonBody } from "@/api/http";
 
-import { crops as cropsApi, reid as reidApi, streams as streamsApi } from "@/api/client";
+import { crops as cropsApi, legacyCaptureApi, reid as reidApi, streams as streamsApi } from "@/api/client";
 import type {
   PersonCropRead,
+  ObservationIndexItem,
   ReidCameraLink,
   ReidFaceCoverage,
   ReidFeedbackRead,
@@ -14,6 +16,10 @@ import type {
   VideoStream,
 } from "@/api/types";
 import EmptyState from "@/components/EmptyState.vue";
+import ReidCompare from "@/components/ReidCompare.vue";
+import RecentCapturePicker from "@/components/RecentCapturePicker.vue";
+import ReidVisitSamples from "@/components/ReidVisitSamples.vue";
+import { previewUrl } from "@/utils/media";
 import FileField from "@/components/FileField.vue";
 import ReidFeedbackButtons from "@/components/ReidFeedbackButtons.vue";
 import ReidEvidenceSummary from "@/components/ReidEvidenceSummary.vue";
@@ -22,12 +28,14 @@ import VideoPlaybackButton from "@/components/VideoPlaybackButton.vue";
 import { useToast } from "@/composables/useToast";
 import { fmtTime, formatScore, shortId } from "@/utils/format";
 
+const props = defineProps<{ embedded?: boolean; cropId?: string; observation?: ObservationIndexItem; samples?: ObservationIndexItem[] }>();
 const route = useRoute();
+const requestedCrop = computed(() => props.embedded ? props.cropId : route.query.crop_id);
 const { showError, toast } = useToast();
 
 const status = ref<ReidStatusResponse | null>(null);
 // Set when arriving from the observation table's 找相似 link.
-const sourceCropId = ref<string | null>(null);
+const sourceCropId = ref<string | null>(props.embedded ? props.cropId ?? null : null);
 // Judging a match needs the query in view; an id alone tells the operator nothing.
 const sourceCrop = ref<PersonCropRead | null>(null);
 // Where else this person most likely went. Separate from the match list because it answers a
@@ -40,8 +48,85 @@ const showWeakCameraLinks = ref(true);
 const selectedCameraKey = ref<string | null>(null);
 const faceOnlyMode = ref(false);
 const allCameras = ref<VideoStream[]>([]);
+type IndexCoverage = { camera_id: string; indexed: number; pending: number; latest_searchable_capture: string | null };
+const cameraIndex = ref<Record<string, IndexCoverage> | null>(null);
+async function loadCameraIndex() {
+  try {
+    const result = await api<{ items: IndexCoverage[] }>("/api/reid/cameras/index-coverage");
+    cameraIndex.value = Object.fromEntries(result.items.map(row => [row.camera_id, row]));
+  } catch { cameraIndex.value = null; }
+}
 const queryFile = ref<File | null>(null);
 const queryPreview = ref("");
+type ReviewState = "confirmed" | "pending" | "withdrawn";
+type TimelinePoint = { crop_id: string; camera_id: string | null; crop_url: string; first_seen: string | null; travel_warning?: boolean };
+const timelinePoints = ref<TimelinePoint[]>([]);
+const directReviews = ref<Record<string, ReviewState>>({});
+let timelineGeneration = 0;
+
+async function refreshTimeline(id: string | null) {
+  const generation = ++timelineGeneration;
+  timelinePoints.value = [];
+  directReviews.value = {};
+  if (!id || legacyCaptureApi) return;
+  try {
+    const data = await api<{items: TimelinePoint[]; direct_reviews: {appearance_key: string; state: ReviewState}[]}>(
+      `/api/reid/crops/${id}/timeline`);
+    if (generation !== timelineGeneration) return;
+    timelinePoints.value = data.items;
+    directReviews.value = Object.fromEntries(data.direct_reviews.map(r => [r.appearance_key, r.state]));
+  } catch (error) {
+    if (generation === timelineGeneration) showError(error);
+  }
+}
+
+async function review(candidate: ReidMatchItem | ReidCameraLink, state: ReviewState) {
+  const id = activeQueryCropId.value;
+  if (!id) return;
+  try {
+    await api(`/api/reid/crops/${id}/association`, {
+      ...jsonBody({ candidate_crop_id: candidate.crop_id, state, evidence: evidenceSnapshot(candidate) }), method: "PUT",
+    });
+    if (id === activeQueryCropId.value) await refreshTimeline(id);
+  } catch (error) { showError(error); }
+}
+const regions = ref<import("@/api/client").ReidRegionResult | null>(null);
+const selectedRegion = ref<number[] | null>(null);
+const detectingRegions = ref(false);
+let regionsController: AbortController | null = null;
+const targetCamera = ref("");
+const startTime = ref("");
+const endTime = ref("");
+const scope = computed(() => ({
+  camera_id: targetCamera.value || undefined,
+  start_time: startTime.value ? new Date(startTime.value).toISOString() : undefined,
+  end_time: endTime.value ? new Date(endTime.value).toISOString() : undefined,
+}));
+
+function selectRegion(box: number[]) {
+  ++searchSequence;
+  searchController?.abort();
+  searching.value = false;
+  selectedRegion.value = box;
+  results.value = null;
+  resultsFaceCoverage.value = null;
+}
+
+async function findRegions(file: File) {
+  const controller = new AbortController();
+  regionsController = controller;
+  detectingRegions.value = true;
+  try {
+    const found = await reidApi.regions(file, controller.signal);
+    if (controller.signal.aborted) return;
+    regions.value = found;
+    selectedRegion.value = found.boxes.length === 1 ? found.boxes[0] : null;
+  } catch (error) {
+    if (!controller.signal.aborted) showError(error);
+  } finally {
+    if (regionsController === controller) detectingRegions.value = false;
+  }
+}
 const results = ref<ReidMatchItem[] | null>(null);
 const resultsFaceCoverage = ref<ReidFaceCoverage | null>(null);
 // Non-null only when the visible result list was actually queried from this stored crop. An
@@ -164,6 +249,28 @@ async function loadFeedback(queryCropId: string) {
   }
 }
 
+function evidenceSnapshot(candidate: ReidMatchItem | ReidCameraLink) {
+  return {
+    body_score: candidate.score,
+    face_similarity: candidate.face_similarity,
+    face_reliability: candidate.face_reliability,
+    face_match: candidate.face_match,
+    attribute_agreement: candidate.attribute_agreement,
+    attribute_comparable_count: candidate.attribute_comparable_count,
+    attribute_match_count: candidate.attribute_match_count,
+    attribute_conflict_count: candidate.attribute_conflict_count,
+    fusion_score: candidate.fusion_score,
+    evidence_level: candidate.evidence_level as
+      | "reliable"
+      | "similar"
+      | "clue"
+      | "rejected"
+      | null
+      | undefined,
+    decision_reason: candidate.decision_reason,
+  };
+}
+
 async function saveFeedback(
   candidate: ReidMatchItem | ReidCameraLink,
   samePerson: boolean,
@@ -184,23 +291,7 @@ async function saveFeedback(
       candidate_crop_id: candidateCropId,
       same_person: samePerson,
       source,
-      body_score: candidate.score,
-      face_similarity: candidate.face_similarity,
-      face_reliability: candidate.face_reliability,
-      face_match: candidate.face_match,
-      attribute_agreement: candidate.attribute_agreement,
-      attribute_comparable_count: candidate.attribute_comparable_count,
-      attribute_match_count: candidate.attribute_match_count,
-      attribute_conflict_count: candidate.attribute_conflict_count,
-      fusion_score: candidate.fusion_score,
-      evidence_level: candidate.evidence_level as
-        | "reliable"
-        | "similar"
-        | "clue"
-        | "rejected"
-        | null
-        | undefined,
-      decision_reason: candidate.decision_reason,
+      ...evidenceSnapshot(candidate),
     });
     if (isCurrentQuery(queryCropId, generation)) {
       feedbackByCandidate.value = {
@@ -221,7 +312,33 @@ async function saveFeedback(
 // Disabled buttons explain themselves on hover; an unexplained dead button reads as a bug.
 const notReadyTitle = computed(() => (ready.value ? "" : blockReason.value || "ReID 未就绪"));
 
-const queryImage = computed(() => queryPreview.value || sourceCrop.value?.crop_url || "");
+watch(activeQueryCropId, (id) => void refreshTimeline(id), { immediate: true });
+
+const queryImage = computed(() => queryPreview.value || sourceCrop.value?.crop_url || (props.observation?.crop_id === activeQueryCropId.value ? props.observation?.crop_url : "") || "");
+
+const regionPreview = ref("");
+watch([queryPreview, selectedRegion, regions], ([url, box, detection], _, onCleanup) => {
+  regionPreview.value = "";
+  if (!url || !box || !detection || typeof Image === "undefined") return;
+  let active = true;
+  onCleanup(() => { active = false; });
+  const image = new Image();
+  image.onload = () => {
+    if (!active) return;
+    const [x,y,width,height] = box;
+    const scaleX = image.naturalWidth / detection.width, scaleY = image.naturalHeight / detection.height;
+    const w = width * scaleX, h = height * scaleY;
+    if (!(w>0 && h>0)) return;
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1,640/Math.max(w,h));
+    canvas.width = Math.max(1,Math.round(w*scale)); canvas.height = Math.max(1,Math.round(h*scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(image,x*scaleX,y*scaleY,w,h,0,0,canvas.width,canvas.height);
+    regionPreview.value = canvas.toDataURL("image/jpeg",0.9);
+  };
+  image.src = url;
+});
 
 function enlargeImage(src: string | null | undefined, alt: string, caption: string) {
   if (!src) return;
@@ -344,6 +461,15 @@ const resultGroups = computed(() => {
   });
 });
 
+const compareMatches = computed(() => {
+  const seen = new Set<string>();
+  return [...resultGroups.value.flatMap(group => group.items), ...visibleCameraLinks.value]
+    .filter(item => !seen.has(item.crop_id) && seen.add(item.crop_id));
+});
+function judgeComparison(item: ReidResultCardItem, same: boolean) {
+  const source = results.value?.some(hit => hit.crop_id === item.crop_id) ? "search" : "camera_link";
+  return saveFeedback(item, same, source);
+}
 function clockOf(value: string | null | undefined): string {
   return fmtTime(value).slice(-8);
 }
@@ -360,7 +486,7 @@ const singleDay = computed(() => {
 
 // One result is a visit, not a frame. Show how long it lasted rather than a single instant.
 function itemImageUrl(item: ReidResultCardItem): string | null | undefined {
-  return item.crop_url || ("image_url" in item ? item.image_url : null);
+  return item.cover_crop_url || item.crop_url || ("image_url" in item ? item.image_url : null);
 }
 
 function visitWhen(item: ReidResultCardItem): string {
@@ -369,10 +495,11 @@ function visitWhen(item: ReidResultCardItem): string {
   const frameCount = "frame_count" in item ? item.frame_count ?? 1 : 1;
   const stamp = firstSeen ?? item.captured_at;
   const prefix = singleDay.value ? "" : `${fmtTime(stamp).slice(0, 5)} `;
-  if (frameCount <= 1 || !firstSeen || !lastSeen) {
+  if (!firstSeen || !lastSeen || (frameCount <= 1 && (!item.track_id || firstSeen === lastSeen))) {
     return `${prefix}${clockOf(stamp)}`;
   }
-  return `${prefix}${clockOf(firstSeen)}–${clockOf(lastSeen)} ×${frameCount}`;
+  const count = frameCount > 1 ? ` ×${frameCount}` : "";
+  return `${prefix}${clockOf(firstSeen)}–${clockOf(lastSeen)}${count}`;
 }
 
 const blockReason = computed(() => {
@@ -392,6 +519,7 @@ const blockReason = computed(() => {
 async function loadStatus() {
   try {
     status.value = await reidApi.status();
+    if (!legacyCaptureApi) void loadCameraIndex();
   } catch (error) {
     showError(error);
   }
@@ -421,7 +549,7 @@ async function refreshStatus() {
 
 async function search() {
   const file = queryFile.value;
-  if (!file || searching.value) return;
+  if (!file || searching.value || detectingRegions.value || ((regions.value?.boxes.length ?? 0) > 1 && !selectedRegion.value)) return;
 
   const sequence = ++searchSequence;
   searchController?.abort();
@@ -434,7 +562,8 @@ async function search() {
   try {
     const body = new FormData();
     body.set("file", file);
-    const response = await reidApi.search(body, undefined, controller.signal);
+    if (selectedRegion.value) body.set("region", JSON.stringify(selectedRegion.value));
+    const response = await reidApi.search(body, undefined, controller.signal, scope.value);
     if (sequence !== searchSequence || queryFile.value !== file) return;
     results.value = response.items;
     resultsFaceCoverage.value = response.face_coverage ?? null;
@@ -473,6 +602,11 @@ async function rebuild() {
 }
 
 function onFileChange(file: File | null) {
+  regionsController?.abort();
+  regions.value = null;
+  selectedRegion.value = null;
+  detectingRegions.value = false;
+  if (file && !legacyCaptureApi) void findRegions(file);
   ++queryGeneration;
   ++searchSequence;
   searchController?.abort();
@@ -500,7 +634,7 @@ async function loadLinks(cropId: string) {
   cameraLinks.value = null;
   showWeakCameraLinks.value = true;
   try {
-    const response = await reidApi.links(cropId);
+    const response = await reidApi.links(cropId, scope.value);
     if (!isCurrentQuery(cropId, generation) || sequence !== linksSequence) return;
     cameraLinks.value = response;
     queryFrameCount.value = Math.max(
@@ -522,7 +656,7 @@ async function searchByCrop(cropId: string) {
   resultsFaceCoverage.value = null;
   resultsQueryCropId.value = null;
   try {
-    const response = await reidApi.similarToCrop(cropId);
+    const response = await reidApi.similarToCrop(cropId, undefined, scope.value);
     if (sequence !== searchSequence) return;
     results.value = response.items;
     resultsFaceCoverage.value = response.face_coverage ?? null;
@@ -542,7 +676,18 @@ function routeCropId(value: unknown): string | null {
   return typeof first === "string" && first ? first : null;
 }
 
+function searchStored() {
+  const id = activeQueryCropId.value;
+  if (!id || !ready.value || searching.value) return;
+  void searchByCrop(id);
+  void loadLinks(id);
+}
+
 async function activateSourceCrop(cropId: string | null) {
+  regionsController?.abort();
+  regions.value = null;
+  selectedRegion.value = null;
+  detectingRegions.value = false;
   const generation = ++queryGeneration;
   closeEnlargedImage();
   ++searchSequence;
@@ -582,10 +727,10 @@ onMounted(async () => {
   window.addEventListener("keydown", onPreviewKeydown);
   void loadCameras();
   await loadStatus();
-  if (generation === queryGeneration) await activateSourceCrop(routeCropId(route.query.crop_id));
+  if (generation === queryGeneration) await activateSourceCrop(routeCropId(requestedCrop.value));
 });
 watch(
-  () => route.query.crop_id,
+  () => requestedCrop.value,
   async (requested) => {
     const cropId = routeCropId(requested);
     if (cropId === sourceCropId.value) return;
@@ -593,6 +738,7 @@ watch(
   },
 );
 onBeforeUnmount(() => {
+  regionsController?.abort();
   ++queryGeneration;
   window.removeEventListener("keydown", onPreviewKeydown);
   if (enlargedImage.value) document.documentElement.style.overflow = previousPageOverflow;
@@ -604,8 +750,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="page-workspace page-shell reid-workspace">
-    <Teleport to="#page-actions">
+  <div class="page-workspace page-shell reid-workspace" :class="{ comparing: !!queryImage, embedded: props.embedded }">
+    <Teleport v-if="!props.embedded" to="#page-actions">
       <button
         class="button ghost"
         type="button"
@@ -626,57 +772,55 @@ onBeforeUnmount(() => {
       </button>
     </Teleport>
 
-    <section class="page-header" aria-labelledby="reidTitle">
-      <h2 id="reidTitle">以图找人</h2>
-      <div v-if="status" class="reid-status">
-        <span :class="ready ? 'status-pill ok' : 'status-pill'">
-          <i aria-hidden="true"></i>{{ ready ? "ReID 就绪" : status.enabled ? "已配置，未就绪" : "未启用" }}
-        </span>
-        <span>服务 {{ status.reid_service_ok ? "在线" : "离线" }}</span>
-        <span>Milvus {{ status.milvus_ok ? "在线" : status.milvus_configured ? "不可达" : "未配置" }}</span>
-        <span>{{ coverage }}</span>
-        <span v-if="status.attribute_filter_enabled" class="status-pill ok">
-          <i aria-hidden="true"></i>高置信标签预筛
-        </span>
-        <span
-          v-if="status.face_priority_enabled"
-          :class="status.face_priority_ready ? 'status-pill ok' : 'status-pill'"
-          :title="status.face_priority_error || ''"
-        >
-          <i aria-hidden="true"></i>{{ status.face_priority_ready ? "人脸模型就绪" : "人脸模型不可用" }}
-        </span>
-        <span v-if="status.pending_crops > 0" class="reid-backlog">积压 {{ status.pending_crops }}</span>
-        <!-- Fingerprints matter when something is wrong, and never otherwise; they were taking
-             the most prominent line on the page. -->
-        <details class="reid-fingerprint">
-          <summary>模型指纹</summary>
-          <dl>
-            <dt>模型</dt>
-            <dd>{{ status.model }} / {{ status.embedding_dim }} 维</dd>
-            <dt>revision</dt>
-            <dd>{{ status.checkpoint_revision }}</dd>
-            <dt>namespace</dt>
-            <dd>{{ status.milvus_namespace }}</dd>
-            <dt>人脸</dt>
-            <dd>
-              {{ status.face_model || status.face_provider }} / {{ status.face_device }}
-              <template v-if="status.face_priority_error"> · {{ status.face_priority_error }}</template>
-            </dd>
-          </dl>
-        </details>
+    <section v-if="!props.embedded" class="page-header desk-heading" aria-labelledby="reidTitle">
+      <div class="desk-title">
+        <h1 id="reidTitle">以图找人</h1>
+        <p>从一张人物抓拍，查找各机位的出现记录。</p>
       </div>
+      <details v-if="status" class="service-inspector">
+        <summary><i :class="{ online: ready }" aria-hidden="true"></i>检索状态<span>{{ ready ? "就绪" : status.enabled ? "未就绪" : "未启用" }}</span></summary>
+        <div class="service-body">
+          <p v-if="blockReason">{{ blockReason }}</p>
+          <div class="reid-status">
+            <span>编码服务 {{ status.reid_service_ok ? "在线" : "离线" }}</span>
+            <span>Milvus {{ status.milvus_ok ? "在线" : status.milvus_configured ? "不可达" : "未配置" }}</span>
+            <span>{{ coverage }}</span>
+            <span v-if="status.attribute_filter_enabled">已启用标签预筛</span>
+            <span v-if="status.face_priority_enabled" :title="status.face_priority_error || ''">{{ status.face_priority_ready ? "人脸模型就绪" : "人脸模型不可用" }}</span>
+            <span v-if="status.pending_crops">待入库 {{ status.pending_crops }}</span>
+          </div>
+          <details class="reid-fingerprint"><summary>模型指纹</summary>
+            <dl><dt>模型</dt><dd>{{ status.model }} / {{ status.embedding_dim }} 维</dd>
+              <dt>revision</dt><dd>{{ status.checkpoint_revision }}</dd><dt>namespace</dt><dd>{{ status.milvus_namespace }}</dd>
+              <dt>人脸</dt><dd>{{ status.face_model || status.face_provider }} / {{ status.face_device }} {{ status.face_priority_error }}</dd>
+            </dl>
+          </details>
+        </div>
+      </details>
     </section>
 
-    <section class="panel reid-query" aria-labelledby="reidQueryTitle">
+    <ReidCompare v-if="queryImage" :key="activeQueryCropId || queryImage"
+      :query-url="regionPreview || queryImage" :query-id="activeQueryCropId" :timestamp="activeQueryCropId ? ((props.observation?.crop_id === activeQueryCropId ? props.observation?.captured_at : null) ?? sourceCrop?.captured_at) : null"
+      :camera="activeQueryCropId ? ((props.observation?.crop_id === activeQueryCropId ? props.observation?.camera_name : null) ?? allCameras.find(c => c.camera_id === sourceCrop?.camera_id)?.name) : null"
+      :matches="compareMatches" :searching="searching" :ready="ready" :enabled="status?.enabled" :samples="props.samples"
+      :can-judge="!!activeQueryCropId" :feedback="feedbackByCandidate" :busy="feedbackIsSaving" @judge="judgeComparison" @zoom="enlargeImage" />
+    <section v-if="!props.embedded" class="panel reid-query" aria-labelledby="reidQueryTitle">
       <div class="section-head">
         <div>
-          <h2 id="reidQueryTitle">查询</h2>
-          <p>先看图片，再核对证据。可靠人脸优先，标签辅助判断；相似分数不是身份确认。</p>
+          <h2 id="reidQueryTitle">查询图</h2>
         </div>
       </div>
 
-      <figure v-if="queryImage" class="reid-query-figure">
-        <button
+      <figure v-if="queryImage && queryFile && regions?.boxes.length" class="reid-query-figure">
+        <div v-if="queryFile && regions?.boxes.length" class="person-picker">
+          <img :src="queryImage" alt="选择要查找的人" />
+          <button v-for="(box, index) in regions.boxes" :key="index" type="button"
+            :aria-label="`选择第 ${index + 1} 个人`" :aria-pressed="selectedRegion === box"
+            :style="{left: box[0]/regions.width*100+'%', top: box[1]/regions.height*100+'%',
+                     width: box[2]/regions.width*100+'%', height: box[3]/regions.height*100+'%'}"
+            @click="selectRegion(box)"><span>{{ index + 1 }}</span></button>
+        </div>
+        <button v-else
           class="image-zoom-trigger"
           type="button"
           aria-label="放大查看查询图"
@@ -693,7 +837,7 @@ onBeforeUnmount(() => {
           <span class="image-zoom-hint" aria-hidden="true">放大</span>
         </button>
         <figcaption>
-          <span v-if="activeQueryCropId">来自观察表 · crop {{ shortId(activeQueryCropId) }}</span>
+          <span v-if="activeQueryCropId">观察抓拍 · {{ shortId(activeQueryCropId) }}</span>
           <span v-else>已选择的上传图</span>
           <span v-if="queryFrameCount > 1" class="status-pill ok">
             <i aria-hidden="true"></i>{{ queryFrameCount }} 帧联合检索
@@ -701,260 +845,299 @@ onBeforeUnmount(() => {
         </figcaption>
       </figure>
 
-      <button
-        v-if="activeQueryCropId"
-        class="button ghost wide"
-        type="button"
-        :disabled="searching || !ready"
-        :title="notReadyTitle || (searching ? '检索进行中，请稍候' : '用这张裁剪重新检索')"
-        @click="searchByCrop(activeQueryCropId)"
-      >
-        {{ searching ? "检索中" : "重新检索" }}
-      </button>
-
-      <form class="form-grid" @submit.prevent="search">
+      <form class="form-grid" @submit.prevent="activeQueryCropId ? searchStored() : search()">
         <FileField
           v-model="queryFile"
           :label="sourceCropId ? '改用其他图' : '人体图'"
           accept="image/*"
-          hint="整个人的裁剪图效果最好"
+          :hint="legacyCaptureApi ? '选择单人全身照' : '单人照或合照，支持点选人物'"
           @update:model-value="onFileChange"
         />
+        <details v-if="!legacyCaptureApi" class="query-filter-disclosure">
+          <summary>机位与时间<span>{{ targetCamera || startTime || endTime ? "已筛选" : "全部" }}</span></summary>
+          <div class="query-limits">
+            <label>目标机位
+              <select v-model="targetCamera">
+                <option value="">全部机位</option>
+                <option v-for="cam in allCameras" :key="cam.id" :value="cam.camera_id ?? ''">{{ cam.name }}</option>
+              </select>
+            </label>
+            <label>开始时间<input v-model="startTime" type="datetime-local" /></label>
+            <label>结束时间<input v-model="endTime" type="datetime-local" /></label>
+          </div>
+        </details>
         <button
+          v-if="activeQueryCropId"
           class="button primary wide"
           type="submit"
-          :disabled="searching || !queryFile || !ready"
+          :disabled="searching || !ready"
+          :title="notReadyTitle || (searching ? '检索进行中，请稍候' : '用这张抓拍重新检索')"
+        >
+          {{ searching ? "检索中" : "重新检索" }}
+        </button>
+        <button
+          v-else
+          class="button primary wide"
+          type="submit"
+          :disabled="searching || !queryFile || !ready || detectingRegions || ((regions?.boxes.length ?? 0) > 1 && !selectedRegion)"
           :title="
             notReadyTitle ||
             (!queryFile ? '请先选择一张人体图' : searching ? '检索进行中，请稍候' : '跨摄像头检索同一个人')
           "
         >
-          {{ searching ? "检索中" : "找同一个人" }}
+          {{ detectingRegions ? "定位人物…" : searching ? "检索中" : (regions?.boxes.length ?? 0) > 1 && !selectedRegion ? "请点选图中人物" : "找同一个人" }}
         </button>
-        <p v-if="blockReason" class="muted-text">{{ blockReason }}</p>
+        <p v-if="blockReason" class="query-not-ready">检索服务尚未就绪，可先选择查询图。</p>
       </form>
+      <details class="coverage-detail" v-if="cameraIndex && allCameras.length"><summary>各机位索引进度</summary>
+        <p v-for="cam in allCameras" :key="cam.id">{{ cam.name }} · 已建 {{ cameraIndex[cam.camera_id || '']?.indexed ?? 0 }} · 待建 {{ cameraIndex[cam.camera_id || '']?.pending ?? 0 }}
+          <span v-if="cameraIndex[cam.camera_id || '']?.latest_searchable_capture"> · 最近可搜抓拍 {{ fmtTime(cameraIndex[cam.camera_id || ''].latest_searchable_capture) }}</span>
+        </p>
+      </details>
+
     </section>
 
-    <section
-      v-if="cameraLinks"
-      class="panel reid-links"
-      aria-labelledby="reidLinksTitle"
-    >
-      <div class="section-head">
-        <div>
-          <h2 id="reidLinksTitle">跨摄像头线索</h2>
-          <p>
-            每个其他摄像头的一条候选，不代表确认到访。人体分低于参考线
-            {{ cameraLinks.chance_ceiling.toFixed(2) }} 且无更强证据的线索会明确标为低置信。
-          </p>
-        </div>
-        <button
-          v-if="weakCameraLinks.length"
-          class="button ghost reid-weak-toggle"
-          type="button"
-          :aria-expanded="showWeakCameraLinks"
-          @click="showWeakCameraLinks = !showWeakCameraLinks"
-        >
-          {{ showWeakCameraLinks ? "隐藏低置信线索" : `查看低置信线索（${weakCameraLinks.length}）` }}
-        </button>
-      </div>
-      <ReidFaceCoverageSummary :coverage="cameraLinks.face_coverage" scope="links" />
-      <p v-if="cameraPoolCoverageHint" class="muted-text reid-pool-warning">
-        {{ cameraPoolCoverageHint }}
-      </p>
-      <p v-if="cameraMetadataHint" class="muted-text reid-pool-warning">
-        {{ cameraMetadataHint }}
-      </p>
-      <EmptyState
-        v-if="!visibleCameraLinks.length"
-        class="reid-link-empty"
-        title="当前筛选下没有跨摄像头线索"
-        :hint="faceOnlyMode ? '当前没有人脸证据支持的候选；关闭仅看人脸确认结果可查看人体线索。' : selectedCameraKey !== null ? '可选择全部摄像头查看其他线索；没有候选不等于确认没有到访。' : weakCameraLinks.length && !showWeakCameraLinks ? '其他摄像头仍有低置信线索，可按需展开核对。' : '本次没有可展示的跨摄像头线索；这不等于确认没有到访。'"
-      />
-      <ul v-if="visibleCameraLinks.length" class="reid-link-list">
-        <li v-for="link in visibleCameraLinks" :key="link.crop_id">
-          <button
-            v-if="link.crop_url"
-            class="image-zoom-trigger reid-link-image"
-            type="button"
-            :aria-label="`放大查看${link.camera_name || '跨摄像头'}候选图`"
-            title="点击放大"
-            @click="
-              enlargeImage(
-                link.crop_url,
-                '跨摄像头候选',
-                `${link.camera_name || '未知摄像头'} · crop ${shortId(link.crop_id)}`,
-              )
-            "
-          >
-            <img :src="link.crop_url" alt="候选" loading="lazy" />
-            <span class="image-zoom-hint" aria-hidden="true">放大</span>
-          </button>
-          <div v-else class="media-thumb-missing reid-link-image">图缺失</div>
-          <div class="reid-link-meta">
-            <strong>{{ link.camera_name || "未知摄像头" }}</strong>
-            <span>{{ link.location_name }}</span>
-            <ReidEvidenceSummary
-              :item="link"
-              :when="link.captured_at ? fmtTime(link.captured_at) : ''"
-              :confirmed="feedbackValue(link.crop_id)"
-              show-score
-            />
-            <RouterLink class="reid-link-query" :to="{ path: '/reid', query: { crop_id: link.crop_id } }">
-              用这张图检索
-            </RouterLink>
-            <VideoPlaybackButton :crop-id="String(link.crop_id)" />
-            <ReidFeedbackButtons
-              v-if="activeQueryCropId"
-              :value="feedbackValue(link.crop_id)"
-              :saving="feedbackIsSaving(link.crop_id)"
-              @choose="saveFeedback(link, $event, 'camera_link')"
-            />
+    <div v-if="!props.embedded || ready" class="reid-content">
+      <section v-if="timelinePoints.length > 1" class="panel reid-timeline">
+        <h2>已确认的行程</h2>
+        <ol class="confirmed-timeline"><li v-for="point in timelinePoints" :key="point.crop_id">
+          <img :src="point.crop_url" loading="lazy" alt="已关联抓拍" />
+          <span>{{ allCameras.find(c => c.camera_id === point.camera_id)?.name || "未知机位" }} · {{ fmtTime(point.first_seen) }}</span>
+          <span v-if="point.travel_warning">短于该路线的参考通行时间</span>
+          <VideoPlaybackButton :crop-id="point.crop_id" />
+        </li></ol>
+      </section>
+      <section
+        v-if="cameraLinks"
+        class="panel reid-links"
+        aria-labelledby="reidLinksTitle"
+      >
+        <div class="section-head">
+          <div>
+            <h2 id="reidLinksTitle">跨摄像头线索</h2>
+            <p>
+              每个其他摄像头的一条候选，不代表确认到访。人体分低于参考线
+              {{ cameraLinks.chance_ceiling.toFixed(2) }} 且无更强证据的线索会明确标为低置信。
+            </p>
           </div>
-        </li>
-      </ul>
-    </section>
-
-    <section class="panel reid-results" aria-labelledby="reidResultsTitle">
-      <div class="section-head">
-        <div>
-          <h2 id="reidResultsTitle">检索候选及跨摄像头线索</h2>
-        </div>
-        <div class="reid-result-actions">
-          <span v-if="results" class="source-count">{{ resultSummary }}</span>
-          <a
-            v-if="activeQueryCropId"
-            class="button ghost reid-export"
-            href="/api/reid/feedback/export.csv"
-            download="reid-feedback.csv"
+          <button
+            v-if="weakCameraLinks.length"
+            class="button ghost reid-weak-toggle"
+            type="button"
+            :aria-expanded="showWeakCameraLinks"
+            @click="showWeakCameraLinks = !showWeakCameraLinks"
           >
-            导出全部标注
-          </a>
+            {{ showWeakCameraLinks ? "隐藏低置信线索" : `查看低置信线索（${weakCameraLinks.length}）` }}
+          </button>
         </div>
-      </div>
-
-      <div v-if="cameraFilterOptions.length > 1" class="reid-camera-filter" role="group" aria-label="按摄像头筛选候选和线索">
-        <button
-          class="mini-button"
-          type="button"
-          :aria-pressed="selectedCameraKey === null"
-          :class="{ active: selectedCameraKey === null }"
-          @click="selectedCameraKey = null"
-        >
-          全部摄像头
-        </button>
-        <button
-          v-for="option in cameraFilterOptions"
-          :key="option.key"
-          class="mini-button"
-          type="button"
-          :aria-pressed="selectedCameraKey === option.key"
-          :class="{ active: selectedCameraKey === option.key }"
-          @click="selectedCameraKey = option.key"
-        >
-          {{ option.label }}
-        </button>
-      </div>
-
-      <label class="reid-face-only-toggle">
-        <input v-model="faceOnlyMode" type="checkbox" />
-        <span>仅看人脸确认结果（人体相似或人脸来源未验证的线索会隐藏，仍需核对图片）</span>
-      </label>
-
-      <ReidFaceCoverageSummary v-if="results !== null" :coverage="resultsFaceCoverage" scope="search" />
-
-      <p v-if="activeQueryCropId" class="reid-feedback-help">
-        看清候选后可人工确认，本次已标注 {{ currentFeedbackCount }} 条；标注只用于后续校准，当前不会改变排序。
-      </p>
-      <p v-else-if="results" class="reid-feedback-help">
-        上传图没有可追溯的查询 crop；从观察表进入「找相似」后即可标注候选。
-      </p>
-
-      <p v-if="singleDay" class="reid-scope">{{ singleDay }}</p>
-
-      <!-- The live region has to exist before its content changes, or screen readers stay
-           silent -- so the wrapper is unconditional and only its children switch. -->
-      <div class="reid-search-state" aria-live="polite">
-        <EmptyState v-if="searching" title="检索中" />
-        <EmptyState v-else-if="results === null" title="还没有检索" />
+        <ReidFaceCoverageSummary :coverage="cameraLinks.face_coverage" scope="links" />
+        <p v-if="cameraPoolCoverageHint" class="muted-text reid-pool-warning">
+          {{ cameraPoolCoverageHint }}
+        </p>
+        <p v-if="cameraMetadataHint" class="muted-text reid-pool-warning">
+          {{ cameraMetadataHint }}
+        </p>
         <EmptyState
-          v-else-if="!resultGroups.length && selectedCameraKey !== null"
-          title="该摄像头没有可展示的候选"
-          hint="点「全部摄像头」查看其他摄像头的结果。"
+          v-if="!visibleCameraLinks.length"
+          class="reid-link-empty"
+          title="当前筛选下没有跨摄像头线索"
+          :hint="faceOnlyMode ? '当前没有人脸证据支持的候选；关闭仅看人脸确认结果可查看人体线索。' : selectedCameraKey !== null ? '可选择全部摄像头查看其他线索；没有候选不等于确认没有到访。' : weakCameraLinks.length && !showWeakCameraLinks ? '其他摄像头仍有低置信线索，可按需展开核对。' : '本次没有可展示的跨摄像头线索；这不等于确认没有到访。'"
         />
-        <EmptyState
-          v-else-if="!resultGroups.length"
-          title="没有达到筛选条件的候选"
-          hint="可以试试：换一张头到脚完整、光线清晰的单人全身图；或先点右上角「重建索引」补齐覆盖后再检索。"
-        />
-      </div>
-      <template v-if="resultGroups.length">
-        <section v-for="group in resultGroups" :key="group.key" class="reid-camera-group">
-          <h3>
-            {{ group.camera }}
-            <small v-if="group.location">{{ group.location }}</small>
-            <em>{{ group.items.length ? `${group.items.length} 次出现 · ${group.frames} 帧` : "无候选" }}</em>
-          </h3>
-          <p v-if="!group.items.length && faceOnlyMode" class="muted-text reid-empty-camera">
-            这个摄像头没有人脸证据支持的候选；关闭「仅看人脸确认结果」可查看人体线索。
-          </p>
-          <p v-else-if="!group.items.length" class="muted-text reid-empty-camera">
-            这个摄像头当前没有可展示的候选；候选池可能未覆盖该摄像头，不代表这个人没有到访。
-          </p>
-          <div v-else class="media-grid">
-            <article v-for="item in group.items" :key="item.crop_id" class="media-item">
-          <div class="reid-thumb">
+        <ul v-if="visibleCameraLinks.length" class="reid-link-list">
+          <li v-for="link in visibleCameraLinks" :key="link.crop_id">
             <button
-              v-if="itemImageUrl(item)"
-              class="image-zoom-trigger"
+              v-if="itemImageUrl(link)"
+              class="image-zoom-trigger reid-link-image"
               type="button"
-              aria-label="放大查看候选裁剪"
+              :aria-label="`放大查看${link.camera_name || '跨摄像头'}候选图`"
               title="点击放大"
               @click="
                 enlargeImage(
-                  itemImageUrl(item),
-                  '候选裁剪',
-                  `${item.camera_name || '未知摄像头'} · crop ${shortId(item.crop_id)} · 相似度 ${formatScore(item.score)}`,
+                  itemImageUrl(link),
+                  '跨摄像头候选',
+                  `${link.camera_name || '未知摄像头'} · crop ${shortId(link.crop_id)}`,
                 )
               "
             >
-              <img
-                :src="itemImageUrl(item) || undefined"
-                alt="候选裁剪"
-                loading="lazy"
-              />
+              <img :src="previewUrl(itemImageUrl(link), 320)" alt="候选" loading="lazy" decoding="async" />
               <span class="image-zoom-hint" aria-hidden="true">放大</span>
             </button>
-            <div v-else class="media-thumb-missing">图缺失</div>
-            <div class="reid-score" title="人体向量相似度，不是同人概率">
-              <span>人体相似度</span>
-              <b>{{ formatScore(item.score) }}</b>
+            <div v-else class="media-thumb-missing reid-link-image">图缺失</div>
+            <div class="reid-link-meta">
+              <strong>{{ link.camera_name || "未知摄像头" }}</strong>
+              <span>{{ link.location_name }}</span>
+              <ReidEvidenceSummary
+                :item="link"
+                :when="visitWhen(link)"
+                :confirmed="feedbackValue(link.crop_id)"
+                show-score
+              />
+              <button v-if="props.embedded" class="mini-button" @click="activateSourceCrop(link.crop_id)">用这张图检索</button>
+              <RouterLink v-else class="reid-link-query" :to="{ path: '/reid', query: { crop_id: link.crop_id } }">
+                用这张图检索
+              </RouterLink>
+              <ReidVisitSamples v-if="link.track_id" :track-id="link.track_id" />
+              <VideoPlaybackButton :crop-id="String(link.crop_id)" />
+              <ReidFeedbackButtons
+                v-if="activeQueryCropId"
+                :value="feedbackValue(link.crop_id)"
+                :saving="feedbackIsSaving(link.crop_id)"
+                :review-state="directReviews[link.track_id ? 't/' + link.track_id : 'c/' + link.crop_id]"
+                :allow-association="!legacyCaptureApi"
+                @review="review(link, $event)"
+                @choose="saveFeedback(link, $event, 'camera_link')"
+              />
             </div>
-          </div>
-          <div class="media-meta">
-            <p v-if="backfilledCropIds.has(item.crop_id)" class="muted-text reid-result-origin">
-              来自跨摄像头线索；人体相似不能确认到访。
-            </p>
-            <ReidEvidenceSummary
-              :item="item"
-              :when="visitWhen(item)"
-              :confirmed="resultsQueryCropId === activeQueryCropId && activeQueryCropId ? feedbackValue(item.crop_id) : null"
-            />
-            <VideoPlaybackButton :crop-id="String(item.crop_id)" />
-            <ReidFeedbackButtons
-              v-if="resultsQueryCropId === activeQueryCropId && resultsQueryCropId"
-              :value="feedbackValue(item.crop_id)"
-              :saving="feedbackIsSaving(item.crop_id)"
-              @choose="saveResultFeedback(item, $event)"
-            />
-          </div>
-            </article>
-          </div>
-        </section>
-      </template>
-    </section>
+          </li>
+        </ul>
+      </section>
 
-    <Teleport to="body">
+      <RecentCapturePicker v-if="!queryFile && !activeQueryCropId && !route.query.crop_id && results === null && !searching" />
+      <section v-else class="panel reid-results" aria-labelledby="reidResultsTitle">
+        <div class="section-head">
+          <div>
+            <h2 id="reidResultsTitle">候选记录</h2>
+          </div>
+          <div class="reid-result-actions">
+            <span v-if="results" class="source-count">{{ resultSummary }}</span>
+            <a
+              v-if="activeQueryCropId"
+              class="button ghost reid-export"
+              href="/api/reid/feedback/export.csv"
+              download="reid-feedback.csv"
+            >
+              导出全部标注
+            </a>
+          </div>
+        </div>
+
+        <div v-if="cameraFilterOptions.length > 1" class="reid-camera-filter" role="group" aria-label="按摄像头筛选候选和线索">
+          <button
+            class="mini-button"
+            type="button"
+            :aria-pressed="selectedCameraKey === null"
+            :class="{ active: selectedCameraKey === null }"
+            @click="selectedCameraKey = null"
+          >
+            全部摄像头
+          </button>
+          <button
+            v-for="option in cameraFilterOptions"
+            :key="option.key"
+            class="mini-button"
+            type="button"
+            :aria-pressed="selectedCameraKey === option.key"
+            :class="{ active: selectedCameraKey === option.key }"
+            @click="selectedCameraKey = option.key"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+
+        <label class="reid-face-only-toggle">
+          <input v-model="faceOnlyMode" type="checkbox" />
+          <span>仅看人脸确认结果（人体相似或人脸来源未验证的线索会隐藏，仍需核对图片）</span>
+        </label>
+
+        <ReidFaceCoverageSummary v-if="results !== null" :coverage="resultsFaceCoverage" scope="search" />
+
+        <p v-if="activeQueryCropId" class="reid-feedback-help">
+          看清候选后可人工确认，本次已标注 {{ currentFeedbackCount }} 条；标注只用于后续校准，当前不会改变排序。
+        </p>
+        <p v-else-if="results" class="reid-feedback-help">
+          上传图没有可追溯的查询 crop；从观察表进入「找相似」后即可标注候选。
+        </p>
+
+        <p v-if="singleDay" class="reid-scope">{{ singleDay }}</p>
+
+        <!-- The live region has to exist before its content changes, or screen readers stay
+             silent -- so the wrapper is unconditional and only its children switch. -->
+        <div class="reid-search-state" aria-live="polite">
+          <EmptyState v-if="searching" title="检索中" />
+          <EmptyState v-else-if="results === null" title="等待检索" :hint="activeQueryCropId && !ready ? '服务就绪后可用这张图重新检索。' : '选定人物后点击「找同一个人」。'" />
+          <EmptyState
+            v-else-if="!resultGroups.length && selectedCameraKey !== null"
+            title="该摄像头没有可展示的候选"
+            hint="点「全部摄像头」查看其他摄像头的结果。"
+          />
+          <EmptyState
+            v-else-if="!resultGroups.length"
+            title="没有达到筛选条件的候选"
+            hint="可以试试：换一张头到脚完整、光线清晰的单人全身图；或先点右上角「重建索引」补齐覆盖后再检索。"
+          />
+        </div>
+        <template v-if="resultGroups.length">
+          <section v-for="group in resultGroups" :key="group.key" class="reid-camera-group">
+            <h3>
+              {{ group.camera }}
+              <small v-if="group.location">{{ group.location }}</small>
+              <em>{{ group.items.length ? `${group.items.length} 次出现 · ${group.frames} 帧` : "无候选" }}</em>
+            </h3>
+            <p v-if="!group.items.length && faceOnlyMode" class="muted-text reid-empty-camera">
+              这个摄像头没有人脸证据支持的候选；关闭「仅看人脸确认结果」可查看人体线索。
+            </p>
+            <p v-else-if="!group.items.length" class="muted-text reid-empty-camera">
+              {{ !cameraIndex ? "暂无可展示的候选，机位索引覆盖未知。" : !cameraIndex[group.key]?.indexed ? "这个机位还没有已建库的人体抓拍。" : "这个机位已建库，当前条件下没有可展示的候选。" }}
+            </p>
+            <div v-else class="media-grid">
+              <article v-for="item in group.items" :key="item.crop_id" class="media-item">
+            <div class="reid-thumb">
+              <button
+                v-if="itemImageUrl(item)"
+                class="image-zoom-trigger"
+                type="button"
+                aria-label="放大查看候选裁剪"
+                title="点击放大"
+                @click="
+                  enlargeImage(
+                    itemImageUrl(item),
+                    '候选裁剪',
+                    `${item.camera_name || '未知摄像头'} · crop ${shortId(item.crop_id)} · 相似度 ${formatScore(item.score)}`,
+                  )
+                "
+              >
+                <img
+                  :src="previewUrl(itemImageUrl(item), 320)"
+                  alt="候选裁剪"
+                  decoding="async"
+                  loading="lazy"
+                />
+                <span class="image-zoom-hint" aria-hidden="true">放大</span>
+              </button>
+              <div v-else class="media-thumb-missing">图缺失</div>
+              <div class="reid-score" title="人体向量相似度，不是同人概率">
+                <span>人体相似度</span>
+                <b>{{ formatScore(item.score) }}</b>
+              </div>
+            </div>
+            <div class="media-meta">
+              <p v-if="backfilledCropIds.has(item.crop_id)" class="muted-text reid-result-origin">
+                来自跨摄像头线索；人体相似不能确认到访。
+              </p>
+              <ReidEvidenceSummary
+                :item="item"
+                :when="visitWhen(item)"
+                :confirmed="resultsQueryCropId === activeQueryCropId && activeQueryCropId ? feedbackValue(item.crop_id) : null"
+              />
+              <ReidVisitSamples v-if="item.track_id" :track-id="item.track_id" />
+              <VideoPlaybackButton :crop-id="String(item.crop_id)" />
+              <ReidFeedbackButtons
+                v-if="resultsQueryCropId === activeQueryCropId && resultsQueryCropId"
+                :value="feedbackValue(item.crop_id)"
+                :saving="feedbackIsSaving(item.crop_id)"
+                :review-state="directReviews[item.track_id ? 't/' + item.track_id : 'c/' + item.crop_id]"
+                :allow-association="!legacyCaptureApi"
+                @review="review(item, $event)"
+                @choose="saveResultFeedback(item, $event)"
+              />
+            </div>
+              </article>
+            </div>
+          </section>
+        </template>
+      </section>
+    </div>
+    <Teleport to="body" :disabled="props.embedded">
       <div
         v-if="enlargedImage"
         class="image-lightbox"
@@ -979,7 +1162,7 @@ onBeforeUnmount(() => {
         </figure>
       </div>
     </Teleport>
-  </main>
+  </div>
 </template>
 
 <style scoped>
@@ -1336,4 +1519,16 @@ onBeforeUnmount(() => {
   .reid-link-list > li { grid-template-columns: 88px minmax(0, 1fr); gap: 10px; }
   .reid-link-image { width: 88px; height: 132px; }
 }
+</style>
+
+<style scoped>
+.person-picker { position: relative; width: fit-content; max-width: 100%; margin-inline: auto; }
+.person-picker img { display: block; max-width: 100%; max-height: 25rem; width: auto; height: auto; }
+.person-picker button { position: absolute; border: 2px solid white; box-shadow: 0 0 0 1px #253447; background: transparent; cursor: pointer; }
+.person-picker button[aria-pressed="true"] { border: 3px solid #26b981; background: #16a97626; }
+.person-picker span { position: absolute; top: 0; left: 0; color: white; background: #223347; padding: 0 .25rem; }
+.confirmed-timeline li { display: flex; gap: .75rem; align-items: center; margin: .5rem 0; }
+.confirmed-timeline img { width: 4rem; height: 5rem; object-fit: contain; }
+.reid-scope { display: flex; gap: .5rem; flex-wrap: wrap; }
+.reid-scope label { display: grid; gap: .25rem; min-width: 0; }
 </style>

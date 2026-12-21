@@ -1,8 +1,10 @@
 import math
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 
 try:
@@ -14,7 +16,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.config.settings import Settings
-from app.models.media import Image, PersonCrop
+from app.models.media import Image, PersonCrop, TrackMember
 from app.models.vectors import VectorIndexCapacityLock, VLEmbedding
 from app.schemas.reid import ReidMatchItem
 from app.services.index_identity import reid_index_fingerprint
@@ -73,6 +75,24 @@ def collapse_occurrences(
     be checked, frames stay separate. Only an explicit non-positive identity threshold opts in
     to legacy time-only grouping; an unknown camera never establishes co-location.
     """
+
+    if any(item.track_id is not None for item in items):
+        # Persistent appearances take precedence over proximity. Keep confirmed identity
+        # conflicts separate, and only the scored crop can contribute borrowed face evidence.
+        tracks = {}
+        historical = []
+        for item in items:
+            if item.track_id is None:
+                historical.append(item)
+            else:
+                tracks.setdefault((item.camera_id, item.track_id, item.person_id), []).append(item)
+        grouped = collapse_occurrences(historical, window_seconds, limit, vectors=vectors,
+                                       identity_threshold=identity_threshold)
+        for members in tracks.values():
+            best = max(members, key=lambda item: item.score)
+            grouped.append(best.model_copy(update={"frame_count": len(members),
+                                                   "occurrence_crop_ids": [best.crop_id]}))
+        return sorted(grouped, key=lambda item: item.score, reverse=True)[:limit]
 
     if window_seconds <= 0:
         return [_merge_occurrence([item]) for item in items[:limit]]
@@ -256,13 +276,13 @@ class ReidIndexService:
     # -- indexing ---------------------------------------------------------------------------
 
     def index_crop(self, crop: PersonCrop, *, flush: bool = True) -> bool:
-        path = self._crop_path(crop)
-        if path is None:
-            return False
-        vector = self.reid.embed_image(path)
-        self.index.upsert_vector(REID_OBJECT_TYPE, crop.id, vector, flush=flush)
-        self.record_indexed_crop(crop)
-        return True
+        with self._prepared_crop_paths([crop]) as prepared:
+            if not prepared:
+                return False
+            vector = self.reid.embed_image(prepared[0][1])
+            self.index.upsert_vector(REID_OBJECT_TYPE, crop.id, vector, flush=flush)
+            self.record_indexed_crop(crop)
+            return True
 
     def index_crops_batch(
         self,
@@ -280,41 +300,35 @@ class ReidIndexService:
         exactly the right response - splitting would just amplify them into N+1 failures.
         """
 
-        readable: list[tuple[PersonCrop, Path]] = []
-        skipped: list[uuid.UUID] = []
-        for crop in crops:
-            path = self._crop_path(crop)
-            if path is None:
-                skipped.append(crop.id)
-            else:
-                readable.append((crop, path))
+        with self._prepared_crop_paths(crops) as readable:
+            prepared_ids = {crop.id for crop, _ in readable}
+            skipped = [crop.id for crop in crops if crop.id not in prepared_ids]
+            indexed: list[uuid.UUID] = []
+            failures: dict[uuid.UUID, str] = {}
+            if readable:
+                try:
+                    vectors = self.reid.embed_images([path for _, path in readable])
+                    pairs = list(zip(readable, vectors, strict=True))
+                except ReidRuntimeError as exc:
+                    if exc.status_code not in (400, 422):
+                        raise
+                    pairs = []
+                    for crop, path in readable:
+                        try:
+                            pairs.append(((crop, path), self.reid.embed_image(path)))
+                        except ReidRuntimeError as single_exc:
+                            if single_exc.status_code not in (400, 422):
+                                raise
+                            failures[crop.id] = str(single_exc)
+                for (crop, _), vector in pairs:
+                    self.index.upsert_vector(REID_OBJECT_TYPE, crop.id, vector, flush=False)
+                    if record:
+                        self.record_indexed_crop(crop)
+                    indexed.append(crop.id)
 
-        indexed: list[uuid.UUID] = []
-        failures: dict[uuid.UUID, str] = {}
-        if readable:
-            try:
-                vectors = self.reid.embed_images([path for _, path in readable])
-                pairs = list(zip(readable, vectors, strict=True))
-            except ReidRuntimeError as exc:
-                if exc.status_code not in (400, 422):
-                    raise
-                pairs = []
-                for crop, path in readable:
-                    try:
-                        pairs.append(((crop, path), self.reid.embed_image(path)))
-                    except ReidRuntimeError as single_exc:
-                        if single_exc.status_code not in (400, 422):
-                            raise
-                        failures[crop.id] = str(single_exc)
-            for (crop, _), vector in pairs:
-                self.index.upsert_vector(REID_OBJECT_TYPE, crop.id, vector, flush=False)
-                if record:
-                    self.record_indexed_crop(crop)
-                indexed.append(crop.id)
-
-        if indexed and flush:
-            self.index.flush(REID_OBJECT_TYPE)
-        return BatchResult(indexed=indexed, skipped=skipped, failures=failures)
+            if indexed and flush:
+                self.index.flush(REID_OBJECT_TYPE)
+            return BatchResult(indexed=indexed, skipped=skipped, failures=failures)
 
     def record_indexed_crop(self, crop: PersonCrop) -> None:
         """Stage the durable SQL marker and observation for an already-flushed vector."""
@@ -509,10 +523,10 @@ class ReidIndexService:
         *,
         min_score: float | None = None,
     ) -> list[ReidMatch]:
-        path = self._crop_path(crop)
-        if path is None:
-            return []
-        return self.search_by_image(path, top_k, min_score=min_score)
+        with self._prepared_crop_paths([crop]) as prepared:
+            if not prepared:
+                return []
+            return self.search_by_image(prepared[0][1], top_k, min_score=min_score)
 
     def query_tracklet(self, crop: PersonCrop) -> list[PersonCrop]:
         """Build a small, temporally diverse gallery for an observation-table query.
@@ -527,59 +541,62 @@ class ReidIndexService:
             self.settings.reid_gallery_size,
         )
         window = self.settings.reid_query_tracklet_window_seconds
-        if maximum <= 1 or window <= 0 or crop.camera_id is None or crop.captured_at is None:
+        if maximum <= 1 or window <= 0:
             return [crop]
-        start = crop.captured_at - timedelta(seconds=window)
-        end = crop.captured_at + timedelta(seconds=window)
-        nearby = list(
-            self.db.scalars(
-                select(PersonCrop)
+
+        track_member = self.db.scalar(select(TrackMember).where(TrackMember.crop_id == crop.id))
+        if track_member is not None:
+            # Members of a persisted track share one receive-time clock.
+            candidates = (
+                select(PersonCrop, TrackMember.received_at)
+                .join(TrackMember, TrackMember.crop_id == PersonCrop.id)
+                .where(TrackMember.track_id == track_member.track_id)
+                .order_by(TrackMember.received_at, PersonCrop.id)
+            )
+        else:
+            if crop.camera_id is None or crop.captured_at is None:
+                return [crop]
+            start = crop.captured_at - timedelta(seconds=window)
+            end = crop.captured_at + timedelta(seconds=window)
+            candidates = (
+                select(PersonCrop, PersonCrop.captured_at)
                 .where(
                     PersonCrop.camera_id == crop.camera_id,
                     PersonCrop.captured_at >= start,
                     PersonCrop.captured_at <= end,
-                    PersonCrop.crop_url.is_not(None),
                 )
-                .order_by(PersonCrop.captured_at.asc())
-                .limit(self.settings.reid_query_tracklet_candidate_limit)
+                .order_by(PersonCrop.captured_at, PersonCrop.id)
             )
-        )
-        if not any(item.id == crop.id for item in nearby):
-            nearby.append(crop)
+        nearby = self.db.execute(
+            candidates.where(
+                PersonCrop.image_id != crop.image_id,
+                PersonCrop.crop_url.is_not(None),
+            ).limit(self.settings.reid_query_tracklet_candidate_limit)
+        ).all()
+        if not nearby:
+            return [crop]
         try:
-            vectors = self.index.fetch_vectors(REID_OBJECT_TYPE, [item.id for item in nearby])
+            vectors = self.index.fetch_vectors(
+                REID_OBJECT_TYPE, [crop.id, *(item.id for item, _ in nearby)]
+            )
         except VectorIndexError:
             return [crop]
         query_vector = vectors.get(crop.id)
         if not query_vector:
             return [crop]
 
-        eligible: list[tuple[PersonCrop, float]] = []
-        for item in nearby:
-            path = self._crop_path(item)
+        eligible: list[tuple[datetime, float, PersonCrop]] = []
+        for item, timestamp in nearby:
+            if item.person_id and crop.person_id and item.person_id != crop.person_id:
+                continue
             vector = vectors.get(item.id)
-            if path is None or vector is None:
+            if timestamp is None or vector is None:
                 continue
             similarity = _cosine(query_vector, vector)
-            if (
-                item.id == crop.id
-                or similarity >= self.settings.reid_query_tracklet_identity_threshold
-            ):
-                eligible.append((item, similarity))
-        if len(eligible) <= 1:
-            return [crop]
-
-        # Keep the selected observation, then take the best-quality crop from temporal buckets.
-        # This prevents six nearly identical consecutive frames from pretending to be six votes.
-        selected: dict[uuid.UUID, PersonCrop] = {crop.id: crop}
-        others = [(item, score) for item, score in eligible if item.id != crop.id]
-        span = max(1.0, (end - start).total_seconds())
-        buckets: dict[int, tuple[float, PersonCrop]] = {}
-        bucket_count = max(1, maximum - 1)
-        for item, similarity in others:
-            assert item.captured_at is not None
-            position = (item.captured_at - start).total_seconds() / span
-            bucket = min(bucket_count - 1, max(0, int(position * bucket_count)))
+            if not similarity >= self.settings.reid_query_tracklet_identity_threshold:
+                continue
+            if self._crop_path(item) is None:
+                continue
             bbox = item.bbox if isinstance(item.bbox, dict) else {}
             confidence = _bounded_number(bbox.get("confidence"), default=0.5)
             area = _positive_number(bbox.get("width")) * _positive_number(
@@ -587,20 +604,34 @@ class ReidIndexService:
             )
             # Detection confidence is the reliable quality signal; log area only breaks close
             # ties without allowing a huge but blurry crop to beat a much cleaner detection.
-            quality = 0.70 * similarity + 0.25 * confidence + 0.05 * min(
-                1.0, math.log1p(area) / 12.0
+            roi = bbox.get("roi_quality")
+            roi = roi if isinstance(roi, dict) else {}
+            quality = (
+                0.55 * similarity
+                + 0.15 * _bounded_number(roi.get("score"), default=confidence)
+                + 0.25 * confidence
+                + 0.05 * min(1.0, math.log1p(area) / 12.0)
             )
+            eligible.append((timestamp, quality, item))
+        if not eligible:
+            return [crop]
+
+        # Bucket the actual companion frames. A short track can occupy a single bucket
+        # of the configured search window even when its members are several seconds apart.
+        first = eligible[0][0]
+        span = (eligible[-1][0] - first).total_seconds()
+        bucket_count = maximum - 1
+        bucket_width = max(
+            span / bucket_count, self.settings.person_crop_visit_sample_interval_seconds
+        )
+        buckets: dict[int, tuple[float, PersonCrop]] = {}
+        for timestamp, quality, item in eligible:
+            offset = (timestamp - first).total_seconds()
+            bucket = min(bucket_count - 1, int(offset / bucket_width)) if bucket_width else 0
             current = buckets.get(bucket)
             if current is None or quality > current[0]:
                 buckets[bucket] = (quality, item)
-        for _quality, item in sorted(buckets.values(), key=lambda pair: pair[0], reverse=True):
-            selected[item.id] = item
-            if len(selected) >= maximum:
-                break
-        return sorted(
-            selected.values(),
-            key=lambda item: (item.id != crop.id, item.captured_at or crop.captured_at),
-        )
+        return [crop, *(buckets[bucket][1] for bucket in sorted(buckets))]
 
     def search_by_crop_gallery(
         self,
@@ -609,20 +640,36 @@ class ReidIndexService:
         *,
         min_score: float | None = None,
     ) -> list[ReidMatch]:
-        paths = [path for crop in crops if (path := self._crop_path(crop)) is not None]
-        if not paths:
+        with self._prepared_crop_paths(crops) as prepared:
+            paths = [path for _, path in prepared]
+            if not paths:
+                return []
+            if len(paths) == 1:
+                return self.search_by_image(paths[0], top_k, min_score=min_score)
+            scores = self.gallery_matches(paths, top_k, min_score=min_score)
+            floor = min_score
+            if floor is None:
+                floor = min(self.settings.reid_min_score, self.settings.reid_min_score_cross_camera)
+            return [
+                ReidMatch(crop_id=crop_id, score=score)
+                for crop_id, score in sorted(scores.items(), key=lambda pair: pair[1], reverse=True)
+                if score >= floor
+            ]
+
+    def crop_vectors(self, crops: list[PersonCrop]) -> list[list[float]]:
+        """Vectors in the current model's collection can be reused across requests."""
+        if not crops:
             return []
-        if len(paths) == 1:
-            return self.search_by_image(paths[0], top_k, min_score=min_score)
-        scores = self.gallery_matches(paths, top_k, min_score=min_score)
-        floor = min_score
-        if floor is None:
-            floor = min(self.settings.reid_min_score, self.settings.reid_min_score_cross_camera)
-        return [
-            ReidMatch(crop_id=crop_id, score=score)
-            for crop_id, score in sorted(scores.items(), key=lambda pair: pair[1], reverse=True)
-            if score >= floor
-        ]
+        try:
+            stored = self.index.fetch_vectors(REID_OBJECT_TYPE, [crop.id for crop in crops])
+        except VectorIndexError:
+            stored = {}
+        missing_crops = [crop for crop in crops if crop.id not in stored]
+        with self._prepared_crop_paths(missing_crops) as missing:
+            if missing:
+                vectors = self.reid.embed_images([path for _, path in missing])
+                stored.update(zip([crop.id for crop, _ in missing], vectors, strict=True))
+        return [stored[crop.id] for crop in crops if crop.id in stored]
 
     def gallery_matches(
         self,
@@ -723,8 +770,41 @@ class ReidIndexService:
         ]
 
     def _crop_path(self, crop: PersonCrop) -> Path | None:
-        prefix = "/data/"
-        if not crop.crop_url or not crop.crop_url.startswith(prefix):
-            return None
-        path = self.settings.data_dir / Path(crop.crop_url.removeprefix(prefix))
-        return path if path.exists() else None
+        from app.services.t04_retrieval import media_path
+
+        if self.settings.reid_crop_mode == "native":
+            image = self.db.get(Image, crop.image_id)
+            if image is None or not all(
+                key in (crop.bbox or {}) for key in ("x", "y", "width", "height")
+            ):
+                return None
+            return media_path(self.settings.data_dir, image.image_url)
+        return media_path(self.settings.data_dir, crop.crop_url)
+
+    @contextmanager
+    def _prepared_crop_paths(self, crops):
+        """Prepare identical pixels for ingest, single/gallery queries and missing-vector reads.
+
+        Native mode requires the original frame and a valid source-space box. Missing legacy
+        source pixels are skipped; padded/enhanced crops never enter the native vector space.
+        Temporary PNGs are removed on success, rejection and transport failures alike.
+        """
+        if self.settings.reid_crop_mode == "stored":
+            yield [(crop, path) for crop in crops if (path := self._crop_path(crop)) is not None]
+            return
+        from app.services.t04_retrieval import load_pixels, native_person_crop
+
+        with TemporaryDirectory(prefix="sightindex-native-reid-") as temporary:
+            prepared = []
+            for crop in crops:
+                source = self._crop_path(crop)
+                if source is None:
+                    continue
+                try:
+                    native = native_person_crop(load_pixels(source), crop.bbox)
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+                destination = Path(temporary) / (str(crop.id) + ".png")
+                native.save(destination, format="PNG")
+                prepared.append((crop, destination))
+            yield prepared

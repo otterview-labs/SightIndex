@@ -29,7 +29,8 @@ logger = logging.getLogger(__name__)
 
 VL_TARGETS = ("image", "person_crop")
 ATTRIBUTE_TARGET = "person_attributes"
-INDEX_TARGETS = (*VL_TARGETS, REID_OBJECT_TYPE)
+MOBILECLIP_TARGETS = ("mobileclip_image", "mobileclip_person_crop")
+INDEX_TARGETS = (*VL_TARGETS, REID_OBJECT_TYPE, *MOBILECLIP_TARGETS)
 ALL_TARGETS = (*INDEX_TARGETS, ATTRIBUTE_TARGET)
 ACTIVE_STATUSES = ("pending", "running")
 
@@ -204,6 +205,11 @@ class VectorIndexQueue:
 
         if target not in ALL_TARGETS:
             return False
+        if target in MOBILECLIP_TARGETS:
+            from app.services.t04_retrieval import model_directory, pilot_directory
+
+            root = pilot_directory()
+            return bool(root and (model_directory(root) / "clip-fx16.pt").is_file())
         if target == ATTRIBUTE_TARGET:
             return settings.vlm_structured_background and settings.vlm_provider != "none"
         if target == REID_OBJECT_TYPE:
@@ -325,6 +331,13 @@ class VectorIndexQueue:
         """
 
         for target in targets:
+            if target in MOBILECLIP_TARGETS and db.get(VectorIndexCapacityLock, target) is None:
+                try:
+                    with db.begin_nested():
+                        db.add(VectorIndexCapacityLock(target=target, revision=0))
+                        db.flush()
+                except IntegrityError:
+                    pass
             result = db.execute(
                 update(VectorIndexCapacityLock)
                 .where(VectorIndexCapacityLock.target == target)
@@ -483,7 +496,9 @@ class VectorIndexQueue:
                     self._wake_event.wait(settings.vector_index_background_idle_seconds)
                     self._wake_event.clear()
                     continue
-                if jobs[0].target == REID_OBJECT_TYPE:
+                if jobs[0].target in MOBILECLIP_TARGETS:
+                    self._run_mobileclip_jobs(jobs, settings)
+                elif jobs[0].target == REID_OBJECT_TYPE:
                     self._run_reid_jobs(jobs, settings)
                 elif jobs[0].target == ATTRIBUTE_TARGET:
                     self._run_attribute_jobs(jobs, settings)
@@ -564,6 +579,30 @@ class VectorIndexQueue:
                 failure = classify_attribute_failure(exc)
                 logger.warning("Attribute analysis failed job=%s code=%s", job.id, failure.code)
                 self._mark_failed(job, failure.stored, settings)
+
+    def _run_mobileclip_jobs(self, jobs, settings):
+        from app.services.mobileclip_index import record_vector, write_vector
+        from app.services.t04_retrieval import pilot_directory
+
+        for job in jobs:
+            try:
+                with _LeaseHeartbeat(self, (job,), settings) as lease:
+                    with SessionLocal() as db:
+                        result = write_vector(
+                            db, settings, pilot_directory(), job.target, job.object_id
+                        )
+                    lease.fence()
+                    with SessionLocal() as db:
+                        self._lock_owned_jobs_in_session(db, (job,), settings)
+                        record = Image if job.target == MOBILECLIP_TARGETS[0] else PersonCrop
+                        if result is not None and db.get(record, job.object_id) is not None:
+                            record_vector(db, job.target, job.object_id, result)
+                        self._delete_owned_job_in_session(db, job)
+                        db.commit()
+            except LeaseLostError:
+                logger.warning("MobileCLIP job lost lease: %s", job.id)
+            except Exception as exc:
+                self._mark_failed(job, str(exc), settings)
 
     def _run_vl_jobs(self, jobs: list[ClaimedVectorIndexJob], settings: Settings) -> None:
         for job in jobs:

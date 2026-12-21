@@ -25,6 +25,7 @@ from app.services.index_identity import (
     reid_space_digest,
 )
 from app.services.observation_index import ObservationIndexService
+from app.services.reid_timings import measure_stage
 from app.services.vlm import VLMCaptionService, VLMRuntimeError
 
 
@@ -142,6 +143,11 @@ class MilvusVectorIndex:
         self._require_available("vector search")
         return self._search_vector(object_type, vector, top_k)
 
+    def search_vector_for_objects(self, object_type: str, vector: list[float],
+                                  top_k: int, object_ids: list[uuid.UUID]) -> list[VectorSearchHit]:
+        return self._search_vector(object_type, vector, top_k, object_ids=object_ids)
+
+    @measure_stage("cached_vectors")
     def fetch_vectors(
         self,
         object_type: str,
@@ -193,6 +199,7 @@ class MilvusVectorIndex:
         self._require_available("vector upsert")
         self._upsert_vector(object_type, object_id, vector, content, flush=flush)
 
+    @measure_stage("ann")
     def _search_vector(
         self,
         object_type: str,
@@ -300,6 +307,7 @@ class MilvusVectorIndex:
                 "visual",
                 self.settings.visual_embedding_provider,
                 self.settings.visual_embedding_model,
+                str(self.settings.visual_embedding_text_model or ""),
                 str(self.settings.visual_embedding_dim),
                 self.settings.visual_embedding_instruction,
                 str(self.settings.visual_embedding_device or ""),
@@ -318,6 +326,82 @@ class MilvusVectorIndex:
             str(self.settings.embedding_dim),
             text,
         )
+
+    def managed_cleanup_collections(self) -> dict[str, str]:
+        """List existing owned VL/ReID collections; never create or drop collections."""
+        self._require_available("vector cleanup inventory")
+        self._connect()
+        from pymilvus import utility
+
+        names = utility.list_collections(
+            using=self._alias, timeout=self.settings.milvus_timeout_seconds
+        )
+        return {
+            name: target
+            for name in names
+            for target in ("image", "person_crop", "reid_person_crop")
+            if self._cleanup_collection_allowed(target, name)
+        }
+
+    def _cleanup_collection_allowed(self, object_type: str, name: str) -> bool:
+        import re
+
+        if object_type not in {"image", "person_crop", "reid_person_crop"}:
+            return False
+        current = self._collection_name(object_type)
+        if object_type != "reid_person_crop":
+            return name == current
+        prefix = current.rsplit("_", 1)[0]
+        return re.fullmatch(re.escape(prefix) + r"_[0-9a-f]{16}", name) is not None
+
+    def cleanup_object_ids(
+        self, object_type: str, collection_name: str, *, limit=100, offset=0, uuid_prefix=""
+    ):
+        """Bounded external orphan inventory; query UUIDs without touching source media."""
+        if not self._cleanup_collection_allowed(object_type, collection_name):
+            raise VectorIndexError("Collection is outside the configured vector namespace")
+        self._require_available("vector cleanup inventory")
+        self._connect()
+        import re
+
+        from pymilvus import Collection
+
+        if re.fullmatch(r"[0-9a-f-]{0,36}", uuid_prefix) is None:
+            raise VectorIndexError("Invalid UUID prefix")
+        collection = Collection(collection_name, using=self._alias)
+        collection.load(timeout=self.settings.milvus_timeout_seconds)
+        rows = collection.query(
+            expr=f'object_id like "{uuid_prefix}%"' if uuid_prefix else 'object_id != ""',
+            output_fields=["object_id"],
+            limit=limit,
+            offset=offset,
+            timeout=self.settings.milvus_timeout_seconds,
+        )
+        return [uuid.UUID(row["object_id"]) for row in rows]
+
+    def delete_object_ids(
+        self, object_type: str, object_ids: list[uuid.UUID], *, collection_name=None
+    ):
+        """Idempotent exact-ID deletion, restricted to this deployment's vector collections."""
+        name = collection_name or self._collection_name(object_type)
+        if not self._cleanup_collection_allowed(object_type, name):
+            raise VectorIndexError("Collection is outside the configured vector namespace")
+        if not object_ids:
+            return
+        self._require_available("vector delete")
+        self._connect()
+        from pymilvus import Collection, utility
+
+        if not utility.has_collection(
+            name, using=self._alias, timeout=self.settings.milvus_timeout_seconds
+        ):
+            return
+        collection = Collection(name, using=self._alias)
+        ids = ",".join('"' + str(uuid.UUID(str(value))) + '"' for value in object_ids)
+        collection.delete(
+            expr=f"object_id in [{ids}]", timeout=self.settings.milvus_timeout_seconds
+        )
+        collection.flush(timeout=self.settings.milvus_timeout_seconds)
 
     def _upsert_vector(
         self,
@@ -772,6 +856,8 @@ class VectorIndexingService:
             content = self._augment_with_vlm_caption(image_path, "image", content)
             self.index.upsert_image("image", image.id, image_path, content, flush=flush)
             return
+        if self.index.visual_embedding.is_enabled():
+            raise VectorIndexError("Original image unavailable for visual indexing")
         self.index.upsert_text("image", image.id, content, flush=flush)
 
     def record_image_index(self, image: Image) -> None:

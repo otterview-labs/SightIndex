@@ -39,7 +39,7 @@ async function mountView(context, overrides = {}) {
   };
   const mocks = {
     vue,
-    "vue-router": { RouterLink: {} },
+    "vue-router": { RouterLink: {}, useRoute: () => vue.reactive({ name: "observations", query: {} }) },
     "@/api/client": {
       search: {
         observations: (params, signal) => {
@@ -55,6 +55,7 @@ async function mountView(context, overrides = {}) {
       },
       persons: {},
     },
+    "@/components/ObservationReview.vue": {},
     "@/components/FaceBoxThumb.vue": {},
     "@/components/PersonSelect.vue": {},
     "@/components/VideoPlaybackButton.vue": {},
@@ -109,10 +110,12 @@ test("the table is usable while its own crop diagnostics are still pending", asy
   assert.equal(state.loading.value, false);
   assert.equal(state.items.value[0].crop_id, "crop-0");
   assert.equal(state.status.value, "1-1 / 201");
+  assert.equal(calls.diagnostics.length, 0);
+  const diagnosis = state.diagnosePage();
   assert.match(state.diagnosticsStatus.value, /加载中/);
   assert.deepEqual(calls.diagnostics[0].cropIds, ["crop-0"]);
   pending.resolve({ items: [{ crop_id: "crop-0", verdict: "no_face" }] });
-  await settle();
+  await diagnosis;
   assert.ok(state.diagnostics.value.has("crop-0"));
 });
 
@@ -123,13 +126,15 @@ test("page changes cancel the previous request and ignore its late diagnostics",
       ? firstPage.promise
       : Promise.resolve({ items: [{ crop_id: cropIds[0], verdict: "unknown" }] }),
   });
+  const staleDiagnosis = state.diagnosePage();
   state.offset.value = 100;
   await state.load();
   await settle();
   assert.equal(calls.diagnostics[0].signal.aborted, true);
+  await state.diagnosePage();
   assert.deepEqual(calls.diagnostics[1].cropIds, ["crop-100"]);
   firstPage.resolve({ items: [{ crop_id: "crop-0", verdict: "known" }] });
-  await settle();
+  await staleDiagnosis;
   assert.deepEqual([...state.diagnostics.value.keys()], ["crop-100"]);
   assert.equal(state.items.value[0].crop_id, "crop-100");
 });
@@ -141,6 +146,7 @@ test("large pages are diagnosed in sequential batches of at most 100", async con
       items: cropIds.map(crop_id => ({ crop_id })), total: 250, offset: 0, limit: 500,
     }),
   });
+  await state.diagnosePage();
   assert.deepEqual(calls.diagnostics.map(call => call.cropIds.length), [100, 100, 50]);
   assert.deepEqual(calls.diagnostics.flatMap(call => call.cropIds), cropIds);
   assert.equal(state.diagnostics.value.size, 250);
@@ -153,6 +159,7 @@ test("diagnostic failure leaves the table intact and reports partial capability"
   });
   assert.equal(state.loading.value, false);
   assert.equal(state.items.value.length, 1);
+  await state.diagnosePage();
   assert.match(state.diagnosticsStatus.value, /暂不可用/);
   assert.equal(calls.errors.length, 0);
 });
@@ -174,7 +181,7 @@ test("a stale table response cannot replace a newer search", async context => {
   await first;
   await settle();
   assert.equal(state.items.value[0].crop_id, "new");
-  assert.deepEqual([...state.diagnostics.value.keys()], ["new"]);
+  assert.deepEqual([...state.diagnostics.value.keys()], []);
 });
 
 test("an inverted time range is rejected without sending another query", async context => {

@@ -4,6 +4,92 @@
  */
 
 export interface paths {
+    "/api/edge/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Profiles */
+        get: operations["list_profiles_api_edge_profiles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/edge/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ingest */
+        post: operations["ingest_api_edge_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/edge/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Event */
+        get: operations["event_api_edge_events__event_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/edge/events/{event_id}/evidence/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Evidence */
+        get: operations["get_evidence_api_edge_events__event_id__evidence__kind__get"];
+        /** Evidence */
+        put: operations["evidence_api_edge_events__event_id__evidence__kind__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/edge/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Search */
+        post: operations["search_api_edge_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/persons": {
         parameters: {
             query?: never;
@@ -505,6 +591,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/camera-recordings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Camera Recordings */
+        get: operations["list_camera_recordings_api_camera_recordings_get"];
+        put?: never;
+        /** Register Camera Recording */
+        post: operations["register_camera_recording_api_camera_recordings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/camera-recordings/{segment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Camera Recording */
+        delete: operations["delete_camera_recording_api_camera_recordings__segment_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/streams/{stream_id}/sampling": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Stream Sampling */
+        patch: operations["update_stream_sampling_api_streams__stream_id__sampling_patch"];
+        trace?: never;
+    };
+    "/api/streams/{stream_id}/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Stream Budget */
+        patch: operations["update_stream_budget_api_streams__stream_id__budget_patch"];
+        trace?: never;
+    };
     "/api/face/recognize": {
         parameters: {
             query?: never;
@@ -705,6 +860,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reid/query-regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Query Regions */
+        post: operations["query_regions_api_reid_query_regions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reid/crops/{crop_id}/similar": {
         parameters: {
             query?: never;
@@ -759,6 +931,77 @@ export interface paths {
         put?: never;
         /** Reid Rebuild */
         post: operations["reid_rebuild_api_reid_index_rebuild_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reid/crops/{crop_id}/association": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Review Association */
+        put: operations["review_association_api_reid_crops__crop_id__association_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reid/crops/{crop_id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reviewed Timeline */
+        get: operations["reviewed_timeline_api_reid_crops__crop_id__timeline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reid/crops/{crop_id}/association-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Association History */
+        get: operations["association_history_api_reid_crops__crop_id__association_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reid/cameras/index-coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Camera Index Coverage
+         * @description Show actual SQL coverage markers per camera, scoped to the active embedding space.
+         */
+        get: operations["camera_index_coverage_api_reid_cameras_index_coverage_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1114,6 +1357,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/search/tracks/{track_id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Track Members */
+        get: operations["track_members_api_search_tracks__track_id__members_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search/t04/similar-images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Similar Images */
+        post: operations["similar_images_api_search_t04_similar_images_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search/t04/plates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Plates */
+        post: operations["plates_api_search_t04_plates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search/t04/analyze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Analyze */
+        post: operations["analyze_api_search_t04_analyze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search/t04/mobileclip/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mobileclip Status */
+        get: operations["mobileclip_status_api_search_t04_mobileclip_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search/t04/mobileclip/enqueue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enqueue Mobileclip */
+        post: operations["enqueue_mobileclip_api_search_t04_mobileclip_enqueue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search/t04/vehicles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Vehicle Observations */
+        get: operations["vehicle_observations_api_search_t04_vehicles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search/t04/indexes/reconcile-orphans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reconcile Orphan Vectors */
+        post: operations["reconcile_orphan_vectors_api_search_t04_indexes_reconcile_orphans_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/statistics/count": {
         parameters: {
             query?: never;
@@ -1271,6 +1650,27 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AnalyzeRequest */
+        AnalyzeRequest: {
+            /** Image Ids */
+            image_ids: string[];
+            /**
+             * Detector Size
+             * @default 384
+             * @enum {integer}
+             */
+            detector_size: 320 | 384;
+            /**
+             * Include Clip
+             * @default false
+             */
+            include_clip: boolean;
+            /**
+             * Pose Enabled
+             * @default false
+             */
+            pose_enabled: boolean;
+        };
         /** AttributeBBox */
         AttributeBBox: {
             /**
@@ -1327,6 +1727,11 @@ export interface components {
             /** Bbox Json */
             bbox_json?: string | null;
         };
+        /** Body_query_regions_api_reid_query_regions_post */
+        Body_query_regions_api_reid_query_regions_post: {
+            /** File */
+            file: string;
+        };
         /** Body_recognize_face_api_face_recognize_post */
         Body_recognize_face_api_face_recognize_post: {
             /** File */
@@ -1336,6 +1741,8 @@ export interface components {
         Body_reid_search_api_reid_search_post: {
             /** File */
             file: string;
+            /** Region */
+            region?: string | null;
         };
         /** Body_search_face_api_face_search_post */
         Body_search_face_api_face_search_post: {
@@ -1351,6 +1758,75 @@ export interface components {
         Body_upload_video_api_videos_upload_post: {
             /** File */
             file: string;
+        };
+        /** CameraRecordingCreate */
+        CameraRecordingCreate: {
+            /**
+             * Camera Id
+             * Format: uuid
+             */
+            camera_id: string;
+            /** Video Url */
+            video_url: string;
+            /**
+             * Start At
+             * Format: date-time
+             */
+            start_at: string;
+            /**
+             * End At
+             * Format: date-time
+             */
+            end_at: string;
+            /**
+             * Time Basis
+             * @enum {string}
+             */
+            time_basis: "received" | "source";
+            /**
+             * Clock Offset Seconds
+             * @default 0
+             */
+            clock_offset_seconds: number;
+            /** Expires At */
+            expires_at?: string | null;
+        };
+        /** CameraRecordingRead */
+        CameraRecordingRead: {
+            /**
+             * Camera Id
+             * Format: uuid
+             */
+            camera_id: string;
+            /** Video Url */
+            video_url: string;
+            /**
+             * Start At
+             * Format: date-time
+             */
+            start_at: string;
+            /**
+             * End At
+             * Format: date-time
+             */
+            end_at: string;
+            /**
+             * Time Basis
+             * @enum {string}
+             */
+            time_basis: "received" | "source";
+            /**
+             * Clock Offset Seconds
+             * @default 0
+             */
+            clock_offset_seconds: number;
+            /** Expires At */
+            expires_at?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
         };
         /** ChatRequest */
         ChatRequest: {
@@ -1424,6 +1900,72 @@ export interface components {
             x2: number;
             /** Y2 */
             y2: number;
+        };
+        /** EdgeEventRequest */
+        EdgeEventRequest: {
+            /** Space Id */
+            space_id: string;
+            /** Device Id */
+            device_id: string;
+            /** Event Id */
+            event_id: string;
+            /** Camera Id */
+            camera_id?: string | null;
+            /**
+             * Captured At
+             * Format: date-time
+             */
+            captured_at: string;
+            /**
+             * Object Type
+             * @enum {string}
+             */
+            object_type: "person" | "vehicle" | "other";
+            /** Model Version */
+            model_version: string;
+            /** Preprocessing Version */
+            preprocessing_version: string;
+            /** Bbox */
+            bbox?: [
+                number,
+                number,
+                number,
+                number
+            ] | null;
+            /** Vector */
+            vector?: number[] | null;
+            /** Attributes */
+            attributes?: {
+                [key: string]: unknown;
+            };
+        };
+        /** EdgeSearchRequest */
+        EdgeSearchRequest: {
+            /** Space Id */
+            space_id: string;
+            /** Model Version */
+            model_version: string;
+            /** Preprocessing Version */
+            preprocessing_version: string;
+            /** Vector */
+            vector: number[];
+            /**
+             * Top K
+             * @default 10
+             */
+            top_k: number;
+            /**
+             * Object Type
+             * @default person
+             * @enum {string}
+             */
+            object_type: "person" | "vehicle" | "other";
+            /** Camera Id */
+            camera_id?: string | null;
+            /** Start Time */
+            start_time?: string | null;
+            /** End Time */
+            end_time?: string | null;
         };
         /** FaceDiagnosticItem */
         FaceDiagnosticItem: {
@@ -1632,6 +2174,8 @@ export interface components {
         };
         /** ImageSearchRequest */
         ImageSearchRequest: {
+            /** Source Crop Id */
+            source_crop_id?: string | null;
             /**
              * Image Id
              * Format: uuid
@@ -1773,6 +2317,42 @@ export interface components {
         };
         /** ObservationIndexItem */
         ObservationIndexItem: {
+            /** Track Id */
+            track_id?: string | null;
+            /** Stream Session Id */
+            stream_session_id?: string | null;
+            /** First Seen */
+            first_seen?: string | null;
+            /** Last Seen */
+            last_seen?: string | null;
+            /** First Crop Id */
+            first_crop_id?: string | null;
+            /** Last Crop Id */
+            last_crop_id?: string | null;
+            /** Best Crop Id */
+            best_crop_id?: string | null;
+            /**
+             * Member Crop Ids
+             * @default []
+             */
+            member_crop_ids: string[];
+            /** Received At */
+            received_at?: string | null;
+            /** Source At */
+            source_at?: string | null;
+            /** Source Offset Seconds */
+            source_offset_seconds?: number | null;
+            /** Source First Seen */
+            source_first_seen?: string | null;
+            /** Source Last Seen */
+            source_last_seen?: string | null;
+            /** Source Time Basis */
+            source_time_basis?: string | null;
+            /**
+             * Time Basis
+             * @default unknown
+             */
+            time_basis: string;
             /**
              * Id
              * Format: uuid
@@ -2026,6 +2606,17 @@ export interface components {
         };
         /** PersonTrajectoryPoint */
         PersonTrajectoryPoint: {
+            /** Track Id */
+            track_id?: string | null;
+            /** First Seen */
+            first_seen?: string | null;
+            /** Last Seen */
+            last_seen?: string | null;
+            /**
+             * Time Basis
+             * @default unknown
+             */
+            time_basis: string;
             /** Event Id */
             event_id?: string | null;
             /** Counting Event Id */
@@ -2114,6 +2705,25 @@ export interface components {
             /** Is Repeat Visitor */
             is_repeat_visitor: boolean;
         };
+        /** PilotSearchResult */
+        PilotSearchResult: {
+            /** Items */
+            items: components["schemas"]["SearchResultItem"][];
+            /** Model */
+            model: string;
+            /** Query Ms */
+            query_ms: number;
+            /** Total Ms */
+            total_ms: number;
+        };
+        /** PlateRequest */
+        PlateRequest: {
+            /**
+             * Image Id
+             * Format: uuid
+             */
+            image_id: string;
+        };
         /** RecognitionEventRead */
         RecognitionEventRead: {
             /**
@@ -2164,6 +2774,16 @@ export interface components {
          *     the reference chance ceiling alone are not calibrated same-person probabilities.
          */
         ReidCameraLink: {
+            /** Track Id */
+            track_id?: string | null;
+            /** First Seen */
+            first_seen?: string | null;
+            /** Last Seen */
+            last_seen?: string | null;
+            /** Track Anchor Crop Id */
+            track_anchor_crop_id?: string | null;
+            /** Cover Crop Url */
+            cover_crop_url?: string | null;
             /** Camera Id */
             camera_id?: string | null;
             /** Camera Name */
@@ -2243,13 +2863,9 @@ export interface components {
         };
         /**
          * ReidCandidatePoolCoverage
-         * @description Observability for the global candidate pool used by camera links.
-         *
-         *     Milvus currently stores ReID vectors without camera metadata, so the link endpoint can only
-         *     ask for one global top-k pool and group the returned rows afterwards.  These counters expose
-         *     that boundary without pretending that every indexed camera was searched.  The indexed count
-         *     is the number of distinct cameras represented by current SQL ReID coverage markers; it is a
-         *     diagnostic, not a live Milvus consistency proof.
+         * @description Hits after retrieval and before face/attribute ranking. The indexed camera count is
+         *     site-wide for the active model, even for a time- or camera-restricted query. The legacy
+         *     global-pool path may be truncated; marked galleries retrieve independently per camera.
          */
         ReidCandidatePoolCoverage: {
             /**
@@ -2279,6 +2895,40 @@ export interface components {
              * @default false
              */
             possibly_truncated: boolean;
+        };
+        /** ReidEvidenceSnapshot */
+        ReidEvidenceSnapshot: {
+            /** Body Score */
+            body_score?: number | null;
+            /** Face Similarity */
+            face_similarity?: number | null;
+            /** Face Reliability */
+            face_reliability?: number | null;
+            /** Face Match */
+            face_match?: boolean | null;
+            /** Attribute Agreement */
+            attribute_agreement?: number | null;
+            /**
+             * Attribute Comparable Count
+             * @default 0
+             */
+            attribute_comparable_count: number;
+            /**
+             * Attribute Match Count
+             * @default 0
+             */
+            attribute_match_count: number;
+            /**
+             * Attribute Conflict Count
+             * @default 0
+             */
+            attribute_conflict_count: number;
+            /** Fusion Score */
+            fusion_score?: number | null;
+            /** Evidence Level */
+            evidence_level?: ("reliable" | "similar" | "clue" | "rejected") | null;
+            /** Decision Reason */
+            decision_reason?: string | null;
         };
         /**
          * ReidFaceCoverage
@@ -2406,24 +3056,6 @@ export interface components {
         };
         /** ReidFeedbackUpsert */
         ReidFeedbackUpsert: {
-            /**
-             * Query Crop Id
-             * Format: uuid
-             */
-            query_crop_id: string;
-            /**
-             * Candidate Crop Id
-             * Format: uuid
-             */
-            candidate_crop_id: string;
-            /** Same Person */
-            same_person: boolean;
-            /**
-             * Source
-             * @default search
-             * @enum {string}
-             */
-            source: "search" | "camera_link";
             /** Body Score */
             body_score?: number | null;
             /** Face Similarity */
@@ -2455,6 +3087,24 @@ export interface components {
             evidence_level?: ("reliable" | "similar" | "clue" | "rejected") | null;
             /** Decision Reason */
             decision_reason?: string | null;
+            /**
+             * Query Crop Id
+             * Format: uuid
+             */
+            query_crop_id: string;
+            /**
+             * Candidate Crop Id
+             * Format: uuid
+             */
+            candidate_crop_id: string;
+            /** Same Person */
+            same_person: boolean;
+            /**
+             * Source
+             * @default search
+             * @enum {string}
+             */
+            source: "search" | "camera_link";
         };
         /** ReidLinkResponse */
         ReidLinkResponse: {
@@ -2493,6 +3143,12 @@ export interface components {
              * Format: uuid
              */
             crop_id: string;
+            /** Track Id */
+            track_id?: string | null;
+            /** Track Anchor Crop Id */
+            track_anchor_crop_id?: string | null;
+            /** Cover Crop Url */
+            cover_crop_url?: string | null;
             /** Score */
             score: number;
             /** Image Id */
@@ -2602,6 +3258,25 @@ export interface components {
             unprocessed: number;
             /** Errors */
             errors: string[];
+        };
+        /** ReidReviewRequest */
+        ReidReviewRequest: {
+            /**
+             * Candidate Crop Id
+             * Format: uuid
+             */
+            candidate_crop_id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "confirmed" | "pending" | "withdrawn";
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            evidence?: components["schemas"]["ReidEvidenceSnapshot"] | null;
         };
         /** ReidSearchResponse */
         ReidSearchResponse: {
@@ -2997,6 +3672,57 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** StreamPipelineHealthRead */
+        StreamPipelineHealthRead: {
+            /** Last Capture At */
+            last_capture_at?: string | null;
+            /** Last Detection At */
+            last_detection_at?: string | null;
+            /** Last Ingest At */
+            last_ingest_at?: string | null;
+            /** Capture Ms */
+            capture_ms?: number | null;
+            /** Detection Ms */
+            detection_ms?: number | null;
+            /** Ingest Ms */
+            ingest_ms?: number | null;
+            /** Stage */
+            stage: string;
+            /**
+             * Skipped Detection Frames
+             * @default 0
+             */
+            skipped_detection_frames: number;
+            /** Last Skip Reason */
+            last_skip_reason?: string | null;
+            /** Error Stage */
+            error_stage?: string | null;
+            /** Error */
+            error?: string | null;
+        };
+        /** StreamSamplingBudgetRead */
+        StreamSamplingBudgetRead: {
+            /**
+             * Motion Enabled
+             * @default false
+             */
+            motion_enabled: boolean;
+            /**
+             * Motion Threshold
+             * @default 3
+             */
+            motion_threshold: number;
+            /**
+             * Full Frame Interval Seconds
+             * @default 30
+             */
+            full_frame_interval_seconds: number;
+            /**
+             * Detection Budget Ms Per Minute
+             * @default 0
+             */
+            detection_budget_ms_per_minute: number;
+        };
         /** StructuredAnalyzeResponse */
         StructuredAnalyzeResponse: {
             /**
@@ -3198,10 +3924,22 @@ export interface components {
             ctx?: Record<string, never>;
         };
         /**
+         * VectorKind
+         * @enum {string}
+         */
+        VectorKind: "mobileclip" | "reid" | "face";
+        /**
          * VideoPlaybackRead
          * @description A verified stored-video location, or an explicit reason playback is unavailable.
          */
         VideoPlaybackRead: {
+            /** Recording Segment Id */
+            recording_segment_id?: string | null;
+            /**
+             * Time Basis
+             * @default unknown
+             */
+            time_basis: string;
             /** Available */
             available: boolean;
             /** Source Type */
@@ -3293,6 +4031,8 @@ export interface components {
         };
         /** VideoStreamRead */
         VideoStreamRead: {
+            sampling_budget?: components["schemas"]["StreamSamplingBudgetRead"] | null;
+            pipeline_health?: components["schemas"]["StreamPipelineHealthRead"] | null;
             /**
              * Id
              * Format: uuid
@@ -3344,6 +4084,13 @@ export interface components {
             updated_at: string;
             /** Capture Health */
             readonly capture_health: string;
+        };
+        /** VideoStreamSamplingUpdate */
+        VideoStreamSamplingUpdate: {
+            /** Frame Interval Seconds */
+            frame_interval_seconds?: number | null;
+            /** Reconnect Interval Seconds */
+            reconnect_interval_seconds?: number | null;
         };
         /** VisualEmbeddingRequest */
         VisualEmbeddingRequest: {
@@ -3428,6 +4175,209 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_profiles_api_edge_profiles_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingest_api_edge_events_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EdgeEventRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    event_api_edge_events__event_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_evidence_api_edge_events__event_id__evidence__kind__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                event_id: string;
+                kind: "crop" | "frame" | "video";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    evidence_api_edge_events__event_id__evidence__kind__put: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-content-sha256": string;
+                authorization?: string | null;
+            };
+            path: {
+                event_id: string;
+                kind: "crop" | "frame" | "video";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_api_edge_search_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EdgeSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_persons_api_persons_get: {
         parameters: {
             query?: {
@@ -4544,6 +5494,171 @@ export interface operations {
             };
         };
     };
+    list_camera_recordings_api_camera_recordings_get: {
+        parameters: {
+            query?: {
+                camera_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CameraRecordingRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_camera_recording_api_camera_recordings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CameraRecordingCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CameraRecordingRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_camera_recording_api_camera_recordings__segment_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                segment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_stream_sampling_api_streams__stream_id__sampling_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stream_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VideoStreamSamplingUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoStreamRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_stream_budget_api_streams__stream_id__budget_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stream_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StreamSamplingBudgetRead"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamSamplingBudgetRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     recognize_face_api_face_recognize_post: {
         parameters: {
             query?: {
@@ -4875,6 +5990,9 @@ export interface operations {
         parameters: {
             query?: {
                 top_k?: number;
+                camera_id?: string | null;
+                start_time?: string | null;
+                end_time?: string | null;
             };
             header?: never;
             path?: never;
@@ -4906,10 +6024,48 @@ export interface operations {
             };
         };
     };
+    query_regions_api_reid_query_regions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_query_regions_api_reid_query_regions_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     reid_similar_to_crop_api_reid_crops__crop_id__similar_post: {
         parameters: {
             query?: {
                 top_k?: number;
+                camera_id?: string | null;
+                start_time?: string | null;
+                end_time?: string | null;
             };
             header?: never;
             path: {
@@ -4941,7 +6097,11 @@ export interface operations {
     };
     reid_camera_links_api_reid_crops__crop_id__links_post: {
         parameters: {
-            query?: never;
+            query?: {
+                camera_id?: string | null;
+                start_time?: string | null;
+                end_time?: string | null;
+            };
             header?: never;
             path: {
                 crop_id: string;
@@ -4997,6 +6157,125 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_association_api_reid_crops__crop_id__association_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                crop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReidReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reviewed_timeline_api_reid_crops__crop_id__timeline_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                crop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    association_history_api_reid_crops__crop_id__association_history_get: {
+        parameters: {
+            query: {
+                candidate_crop_id: string;
+            };
+            header?: never;
+            path: {
+                crop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    camera_index_coverage_api_reid_cameras_index_coverage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };
@@ -5602,6 +6881,7 @@ export interface operations {
                 offset?: number;
                 query?: string | null;
                 person_id?: string | null;
+                crop_id?: string | null;
                 camera_id?: string | null;
                 location_id?: string | null;
                 start_time?: string | null;
@@ -5610,6 +6890,7 @@ export interface operations {
                 only_face_vector?: boolean;
                 only_vl_vector?: boolean;
                 only_labeled?: boolean;
+                group_by_track?: boolean;
             };
             header?: never;
             path?: never;
@@ -5677,6 +6958,270 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    track_members_api_search_tracks__track_id__members_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                track_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObservationIndexResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    similar_images_api_search_t04_similar_images_post: {
+        parameters: {
+            query?: {
+                model?: components["schemas"]["VectorKind"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PilotSearchResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    plates_api_search_t04_plates_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_api_search_t04_analyze_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalyzeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mobileclip_status_api_search_t04_mobileclip_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    enqueue_mobileclip_api_search_t04_mobileclip_enqueue_post: {
+        parameters: {
+            query?: {
+                target?: "image" | "person_crop";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    vehicle_observations_api_search_t04_vehicles_get: {
+        parameters: {
+            query?: {
+                camera_id?: string | null;
+                color?: string | null;
+                vehicle_type?: string | null;
+                start_time?: string | null;
+                end_time?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reconcile_orphan_vectors_api_search_t04_indexes_reconcile_orphans_post: {
+        parameters: {
+            query?: {
+                limit?: number;
+                collection?: string | null;
+                offset?: number;
+                uuid_prefix?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

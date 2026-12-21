@@ -35,6 +35,10 @@ import type {
   VisualSearchRequest,
 } from "./types";
 
+// Older capture servers can mark their SPA entry with data-capture-api="legacy".
+export const legacyCaptureApi =
+  typeof document !== "undefined" && document.documentElement?.dataset?.captureApi === "legacy";
+
 export interface StreamCounts {
   stream_id: string;
   stream_name: string;
@@ -106,6 +110,8 @@ export const videos = {
 
 export const search = {
   semanticStatus: () => api<SemanticSearchStatus>("/api/search/semantic/status"),
+  semanticImages: (payload: SemanticSearchRequest) =>
+    api<SearchResponse>("/api/search/images", jsonBody(payload)),
   semanticPersonCrops: (payload: SemanticSearchRequest) =>
     api<SemanticSearchResponse>("/api/search/semantic/person-crops", jsonBody(payload)),
   personCrops: (payload: RequestBody<VisualSearchRequest, "query">) =>
@@ -115,6 +121,8 @@ export const search = {
       `/api/search/observations?${params.toString()}`,
       { signal },
     ),
+  trackMembers: (trackId: string, signal?: AbortSignal) =>
+    api<ObservationIndexResponse>(`/api/search/tracks/${encodeURIComponent(trackId)}/members`, { signal }),
   rebuildObservations: (limit = 500) =>
     api<IndexRebuildResponse>(
       `/api/search/observations/rebuild${queryString({ limit })}`,
@@ -215,7 +223,15 @@ export const face = {
     ),
 };
 
+export interface ReidRegionResult { width: number; height: number; boxes: number[][] }
+export type ReidScopeParams = { camera_id?: string; start_time?: string; end_time?: string };
+
 export const reid = {
+  regions: (file: File, signal: AbortSignal) => {
+    const body = new FormData();
+    body.set("file", file);
+    return api<ReidRegionResult>("/api/reid/query-regions", { method: "POST", body, signal });
+  },
   status: () => api<ReidStatusResponse>("/api/reid/status"),
   feedback: (queryCropId: string) =>
     api<ReidFeedbackRead[]>(
@@ -231,18 +247,18 @@ export const reid = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
-  search: (body: FormData, topK?: number, signal?: AbortSignal) =>
-    api<ReidSearchResponse>(`/api/reid/search${queryString({ top_k: topK })}`, {
+  search: (body: FormData, topK?: number, signal?: AbortSignal, scope: ReidScopeParams = {}) =>
+    api<ReidSearchResponse>(`/api/reid/search${queryString({ top_k: topK, ...scope })}`, {
       method: "POST",
       body,
       signal,
     }),
   // Best candidate at each other camera, whatever its score -- ranking, not a verdict.
-  links: (cropId: string) =>
-    api<ReidLinkResponse>(`/api/reid/crops/${cropId}/links`, { method: "POST" }),
-  similarToCrop: (cropId: string, topK?: number) =>
+  links: (cropId: string, scope: ReidScopeParams = {}) =>
+    api<ReidLinkResponse>(`/api/reid/crops/${cropId}/links${queryString(scope)}`, { method: "POST" }),
+  similarToCrop: (cropId: string, topK?: number, scope: ReidScopeParams = {}) =>
     api<ReidSearchResponse>(
-      `/api/reid/crops/${cropId}/similar${queryString({ top_k: topK })}`,
+      `/api/reid/crops/${cropId}/similar${queryString({ top_k: topK, ...scope })}`,
       { method: "POST" },
     ),
   rebuild: (limit = 200) =>

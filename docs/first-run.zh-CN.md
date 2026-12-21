@@ -78,7 +78,7 @@ curl --fail http://127.0.0.1:8000/api/images/IMAGE_ID
 | 体验目标 | 额外配置 |
 | --- | --- |
 | 按解析后的属性检索 | 配置 VLM，解析裁剪图；严格标签匹配不能命中缺失的属性。 |
-| 用文字描述检索候选画面 | 配置 Qwen embedding、独立 Milvus 视觉集合并建立索引；确认覆盖后再启用 `SEMANTIC_SEARCH_ENABLED`。 |
+| 用文字描述检索候选画面 | [配置视觉 embedding](visual-embedding.zh-CN.md)、独立 Milvus 视觉集合并建立索引；确认覆盖后再启用 `SEMANTIC_SEARCH_ENABLED`。 |
 | 跨摄像头人员候选检索 | 配置 ReID 服务和索引，再用有标注的数据验证。 |
 
 语义检索配置见[容器部署说明](../deploy/containers/README.md)，检索行为见[多模态检索说明](multimodal-retrieval/README.md)。相似度用于候选排序，不能作为身份认定或跨摄像头连续轨迹的证明。

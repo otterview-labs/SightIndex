@@ -8,7 +8,7 @@
 后者的宿主机依赖与权限要求见 [通用部署文档](../../docs/deployment.zh-CN.md)。
 部署方式选择、同名 Compose 项目的实例限制和验收边界统一见
 [一键部署与验收](../../docs/one-click-deployment.zh-CN.md)。仅修改 `--root` 不会自动改变默认
-`sightindex-bj-test` 项目名。第二实例须显式设置 `--project-name`（与私密配置中的
+`sightindex-example` 项目名。第二实例须显式设置 `--project-name`（与私密配置中的
 `COMPOSE_PROJECT_NAME` 一致），使用独立端口、媒体、缓存和数据库卷；不能用两个根目录
 同时管理同名项目。已经验收的根目录通过 `project-name` 绑定项目，不能重绑定为其他项目。
 容器入口不要求 `sudo`，但当前账号必须能访问 Docker 及专用部署目录。
@@ -19,10 +19,10 @@ NVIDIA 驱动、容器运行时与 `nvidia-smi`，脚本不安装或更改这些
 
 ```bash
 cd /absolute/path/to/SightIndex
-bash deploy.sh --check --root /data/sightindex-bj-test \
-  --env-file /data/sightindex-bj-test/.env --stacks "base"
-bash deploy.sh --root /data/sightindex-bj-test \
-  --env-file /data/sightindex-bj-test/.env --stacks "base"
+bash deploy.sh --check --root /data/sightindex-example \
+  --env-file /data/sightindex-example/.env --stacks "base"
+bash deploy.sh --root /data/sightindex-example \
+  --env-file /data/sightindex-example/.env --stacks "base"
 ```
 
 `--check` 只检查配置、已预置的模型、工具和所选 GPU stack 的设备状态；不创建目录或 env，
@@ -211,7 +211,7 @@ manage.sh [--env-file FILE] [--release DIR] COMMAND [STACK ...]
 | `embedding` | + Qwen3-VL 嵌入服务与 API 接线 | env 中三个 `QWEN_*` 键 |
 | `semantic` | + 语义检索设置 overlay | 同时选择 embedding、显式 `SEMANTIC_SEARCH_ENABLED=true`；历史回填另行验收 |
 
-部署根目录默认 `/data/sightindex-bj-test`；`deploy.sh` 可用 `--root` 覆盖，
+部署根目录默认 `/data/sightindex-example`；`deploy.sh` 可用 `--root` 覆盖，
 `manage.sh` 使用非默认根目录时须设置 `SIGHTINDEX_ROOT`。
 根目录保存实际私密配置（默认 `.env`）与 `releases/<版本>/deploy/containers/`（含 base compose）；
 `media/`、`models/`、`cache/` 与数据卷跨版本共享。`--release` 优先，未指定时先读取
@@ -226,7 +226,7 @@ release 名不得含空格。
 `restart` 只重启原有容器。必须显式传入实际私密 env 与所选 stack，例如完整栈：
 
 ```bash
-cd /data/sightindex-bj-test
+cd /data/sightindex-example
 bash manage.sh --env-file .env.semantic-search-v1 up base reid embedding semantic
 bash manage.sh --env-file .env.semantic-search-v1 verify base reid embedding semantic --model-smoke
 ```
@@ -238,11 +238,11 @@ bash manage.sh --env-file .env.semantic-search-v1 verify base reid embedding sem
 `embedding`。准备完模型与 GPU 后，统一入口可以部署完整组合：
 
 ```bash
-bash deploy.sh --check --root /data/sightindex-bj-test \
-  --env-file /data/sightindex-bj-test/.env.semantic-search-v1 \
+bash deploy.sh --check --root /data/sightindex-example \
+  --env-file /data/sightindex-example/.env.semantic-search-v1 \
   --stacks "base reid embedding semantic"
-bash deploy.sh --root /data/sightindex-bj-test \
-  --env-file /data/sightindex-bj-test/.env.semantic-search-v1 \
+bash deploy.sh --root /data/sightindex-example \
+  --env-file /data/sightindex-example/.env.semantic-search-v1 \
   --stacks "base reid embedding semantic"
 ```
 
@@ -257,7 +257,7 @@ bash deploy.sh --root /data/sightindex-bj-test \
 
 ## 数据与回退
 
-所有 Compose 资源属于 `sightindex-bj-test`，持久卷与现有业务分离。新增实例停止时执行
+所有 Compose 资源属于 `sightindex-example`，持久卷与现有业务分离。新增实例停止时执行
 同一 Compose 入口的 `down`，不得使用 `down -v`、全局 prune 或删除共享目录。
 
 升级的自动备份在 `backups/<本次发行>/`，应连同旧镜像身份、发行目录与模型资源保留。
@@ -318,7 +318,7 @@ PyTorch 缓存分配器上限为整卡显存的 60%，不等于所有 CUDA 分�
 
 ```bash
 python3 deploy/containers/download_embedding_model.py \
-  /data/sightindex-bj-test/models/qwen3-vl-embedding-2b-c73fa9ca
+  /data/sightindex-example/models/qwen3-vl-embedding-2b-c73fa9ca
 ```
 
 下载器保存官方逐文件版本及 SHA-256 清单，支持续传，逐文件校验后才改为正式文件名。
@@ -347,16 +347,16 @@ docker build --pull=false -f deploy/containers/Dockerfile.embedding \
 必须一起包含它：
 
 ```bash
-bash deploy.sh --check --root /data/sightindex-bj-test \
-  --env-file /data/sightindex-bj-test/.env.qwen3vl2b-v1 --stacks "base embedding"
-bash deploy.sh --root /data/sightindex-bj-test \
-  --env-file /data/sightindex-bj-test/.env.qwen3vl2b-v1 --stacks "base embedding"
+bash deploy.sh --check --root /data/sightindex-example \
+  --env-file /data/sightindex-example/.env.qwen3vl2b-v1 --stacks "base embedding"
+bash deploy.sh --root /data/sightindex-example \
+  --env-file /data/sightindex-example/.env.qwen3vl2b-v1 --stacks "base embedding"
 ```
 
 ### 历史兼容补丁与分步割接（2026-09）
 
-以下保留北京旧 v4 的兼容方案，仅适用于已经核对的同一旧镜像基线。
-它不是当前新发行的默认流程，本轮未连接北京服务器执行或复测这些步骤。
+以下保留旧 v4 的兼容方案，仅适用于已经核对的同一旧镜像基线。
+它不是当前新发行的默认流程，本轮未连接目标服务器执行或复测这些步骤。
 若只升级已部署的旧 v4，可用 `Dockerfile.embedding-client` 做最小兼容回填：
 它只添加上述上游字段和两处 HTTP 调用，不覆盖旧镜像的其他文件。脚本会拒绝不匹配
 的源码结构或已经支持该字段的镜像。新源码直接构建的常规 API 镜像无需此回填。
@@ -364,7 +364,7 @@ bash deploy.sh --root /data/sightindex-bj-test \
 先启动模型服务，保持原 API 不变：
 
 ```bash
-docker compose --env-file /data/sightindex-bj-test/.env.qwen3vl2b-v1 \
+docker compose --env-file /data/sightindex-example/.env.qwen3vl2b-v1 \
   -f deploy/containers/compose.yaml -f deploy/containers/compose.embedding.yaml \
   --profile embedding up -d --no-deps embedding
 ```
@@ -381,14 +381,14 @@ docker compose --env-file /data/sightindex-bj-test/.env.qwen3vl2b-v1 \
 姓名/结构化标签搜索。若要开放 Qwen 语义搜图，应单独评审检索入口、建立新图文集合、
 回填索引并做检索效果验收，不能把向量相似度直接变成人员身份。
 
-### 可回退的 Qwen 语义候选入口
+### 视觉语义候选入口
 
 `POST /api/search/semantic/person-crops` 与原 `/api/search/person-crops` 严格标签入口分开。
 请求为 `{"query":"穿红衣服的男子","top_k":20,"filters":{}}`，状态接口为
 `GET /api/search/semantic/status`。开启 `SEMANTIC_SEARCH_ENABLED=true` 后，前端默认选择
-“Qwen 语义候选（需核验）”；关闭开关或连接旧后端时仍使用严格标签检索。
+“视觉语义候选（需核验）”；关闭开关或连接旧后端时仍使用严格标签检索。
 
-必须已配置独立 `MILVUS_VISUAL_COLLECTION_PREFIX`、COSINE 距离、Qwen 图文 provider，
+必须已配置独立 `MILVUS_VISUAL_COLLECTION_PREFIX`、COSINE 相似度、支持图文同空间的视觉 embedding provider，
 并完成当前模型/维度的历史索引回填。相机、位置、人员、拍摄时间条件先选出 SQL 对象范围，
 再以 UUID 表达式限制 Milvus 的召回范围，不以全库 Top-K 后过滤代替范围内搜索。
 没有拍摄时间的记录不会被当作符合时间筛选。超过 `SEMANTIC_SEARCH_MAX_SCOPE` 个已索引
@@ -405,7 +405,7 @@ docker compose --env-file /data/sightindex-bj-test/.env.qwen3vl2b-v1 \
 并按本节单独验收历史覆盖与检索效果。选择 semantic overlay 不会自动打开开关，
 模板仍为 `SEMANTIC_SEARCH_ENABLED=false`；必须显式设为 `true` 才能通过所选能力的检查。
 
-2026-09 北京历史方案曾对已核验的旧 API 镜像使用 `Dockerfile.semantic-search` 做最小更新；
+历史兼容方案曾对已核验的旧 API 镜像使用 `Dockerfile.semantic-search` 做最小更新；
 本轮未实测该服务器，该方案也不用于当前默认部署。其专用构建目录
 仅放此 Dockerfile、`patch_semantic_settings.py`、四个检索相关 Python 文件，以及已通过
 `vue-tsc`/Vite 的 `frontend-dist/`。脚本先验证旧 settings/API/vector 文件 SHA-256，

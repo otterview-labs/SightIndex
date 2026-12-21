@@ -62,9 +62,13 @@ class VisualSearchService:
         return self._search_person_crops(payload)
 
     def search_by_image(self, payload: ImageSearchRequest) -> SearchResponse:
-        # Generic CLIP image similarity was removed from the business search path.
-        # Face-image lookup and person ReID use their dedicated identity spaces.
-        return SearchResponse(items=[])
+        from app.services.t04_retrieval import pilot_directory, search_pilot
+
+        root = pilot_directory()
+        if root is None:
+            return SearchResponse(items=[])
+        items, _, _ = search_pilot(self.db, self.settings, root, payload, "mobileclip")
+        return SearchResponse(items=items)
 
     def _search_person_crops(self, payload: VisualSearchRequest) -> SearchResponse:
         requested_top_k = payload.top_k

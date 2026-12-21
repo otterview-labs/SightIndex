@@ -1,4 +1,4 @@
-name: sightindex-bj-test
+name: sightindex-example
 
 x-service: &service
   restart: unless-stopped
@@ -145,7 +145,7 @@ services:
       MILVUS_ENABLED: "true"
       MILVUS_HOST: milvus
       MILVUS_PORT: "19530"
-      MILVUS_NAMESPACE_ID: sightindex-bj-test
+      MILVUS_NAMESPACE_ID: sightindex-example
       MILVUS_COLLECTION_PREFIX: sightindex_bj_test
       REID_ENABLED: ${REID_ENABLED:-false}
       REID_SERVICE_URL: http://reid:18031

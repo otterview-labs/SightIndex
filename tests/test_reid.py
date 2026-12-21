@@ -788,16 +788,22 @@ def test_query_tracklet_keeps_only_nearby_identity_consistent_frames(monkeypatch
     ids: dict[str, uuid.UUID] = {}
 
     with SessionLocal() as db:
-        image = Image(image_url="/data/frames/query.jpg", source_type="stream_frame")
-        db.add(image)
+        query_image = Image(image_url="/data/frames/query.jpg", source_type="stream_frame")
+        db.add(query_image)
         db.flush()
         for name, offset, confidence in (
             ("before", -15, 0.82),
             ("query", 0, 0.80),
+            ("same-frame", 0, 0.99),
             ("stranger", 5, 0.99),
             ("after", 15, 0.91),
             ("far", 90, 0.95),
         ):
+            image = query_image
+            if name not in {"query", "same-frame"}:
+                image = Image(image_url=f"/data/frames/{name}.jpg", source_type="stream_frame")
+                db.add(image)
+                db.flush()
             (crop_dir / f"{name}.jpg").write_bytes(b"image")
             item = PersonCrop(
                 image_id=image.id,
@@ -816,6 +822,7 @@ def test_query_tracklet_keeps_only_nearby_identity_consistent_frames(monkeypatch
         vectors = {
             ids["before"]: [0.98, 0.02],
             ids["query"]: [1.0, 0.0],
+            ids["same-frame"]: [1.0, 0.0],
             ids["stranger"]: [0.0, 1.0],
             ids["after"]: [0.96, 0.04],
             ids["far"]: [1.0, 0.0],
@@ -835,3 +842,62 @@ def test_query_tracklet_keeps_only_nearby_identity_consistent_frames(monkeypatch
         ids["before"],
         ids["after"],
     ]
+
+
+def test_query_tracklet_uses_the_actual_span_of_a_persisted_track(monkeypatch, tmp_path):
+    load_app(
+        monkeypatch,
+        tmp_path,
+        "test-reid-short-persisted-track",
+        REID_QUERY_TRACKLET_FRAMES="3",
+        REID_QUERY_TRACKLET_WINDOW_SECONDS="30",
+    )
+
+    from app.config.settings import get_settings
+    from app.db.session import SessionLocal, init_db
+    from app.models.media import Image, PersonCrop
+    from app.services.reid_index import ReidIndexService
+    from app.services.tracks import TrackService
+    from app.services.vector_index import MilvusVectorIndex
+
+    init_db()
+    settings = get_settings()
+    first_received = datetime(2026, 8, 24, 12, 0, 0)
+    camera_id = uuid.uuid4()
+    track_id = uuid.uuid4()
+    crop_dir = settings.data_dir / "crops"
+    crop_dir.mkdir(parents=True, exist_ok=True)
+
+    with SessionLocal() as db:
+        tracks = TrackService(db)
+        session = tracks.start_session(uuid.uuid4(), first_received)
+        crops = []
+        for offset in (0, 2, 4):
+            now = first_received + timedelta(seconds=offset)
+            tracks.observe([str(track_id)], session, now, camera_id, None)
+            image = Image(image_url=f"/data/frames/{offset}.jpg", source_type="stream_frame")
+            db.add(image)
+            db.flush()
+            file = crop_dir / f"{offset}.jpg"
+            file.write_bytes(b"image")
+            crop = PersonCrop(
+                image_id=image.id,
+                crop_url=f"/data/crops/{file.name}",
+                bbox={"track_id": str(track_id), "roi_quality": {"score": offset / 5}},
+                camera_id=camera_id,
+                captured_at=now if offset != 4 else None,
+            )
+            db.add(crop)
+            db.flush()
+            tracks.record_samples([crop], session, now)
+            crops.append(crop)
+        db.commit()
+
+        monkeypatch.setattr(
+            MilvusVectorIndex,
+            "fetch_vectors",
+            lambda self, object_type, crop_ids: {crop_id: [1.0, 0.0] for crop_id in crop_ids},
+        )
+        gallery = ReidIndexService(db, settings).query_tracklet(crops[0])
+
+        assert [item.id for item in gallery] == [crop.id for crop in crops]

@@ -158,7 +158,7 @@ def test_resampling_is_bounded_to_three_samples_per_visit() -> None:
         "wrong-type",
     ],
 )
-def test_unknown_initial_quality_keeps_the_original_single_sample(
+def test_unknown_initial_quality_allows_the_first_positive_replacement(
     quality: object,
 ) -> None:
     tracker = AppearanceTracker(
@@ -170,8 +170,11 @@ def test_unknown_initial_quality_keeps_the_original_single_sample(
 
     runtime_quality = cast(float | None, quality)
     assert tracker.new_visits([(0.5, 0.5)], now=0.0, qualities=[runtime_quality]) == [0]
-    assert tracker.new_visits([(0.5, 0.5)], now=2.0, qualities=[100.0]) == []
-    assert tracker.samples_saved == (1,)
+    assert tracker.new_visits([(0.5, 0.5)], now=1.0, qualities=[0.8]) == []
+    assert tracker.new_visits([(0.5, 0.5)], now=2.0, qualities=[0.0]) == []
+    assert tracker.new_visits([(0.5, 0.5)], now=3.0, qualities=[0.8]) == [0]
+    assert tracker.new_visits([(0.5, 0.5)], now=5.0, qualities=[0.85]) == []
+    assert tracker.samples_saved == (2,)
 
 
 @pytest.mark.parametrize(

@@ -5,6 +5,9 @@
 @import "./app-shell.css";
 @import "./polish.css";
 @import "./scale.css";
+@import "./gallery.css";
+@import "./evidence-workspace.css";
+@import "./fieldsight.css";
 
 /*
  * Why this is still one big global sheet.

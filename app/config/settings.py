@@ -1,13 +1,15 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, NonNegativeInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="allow")
 
+    reid_route_min_seconds: dict[str, NonNegativeInt] = Field(default_factory=dict)
     app_name: str = "SightIndex"
     environment: str = "dev"
     local_timezone: str = "Asia/Shanghai"
@@ -252,6 +254,7 @@ class Settings(BaseSettings):
     # Must match the service's PREPROCESS_VERSION; vectors across preprocessing versions are
     # not comparable, so this participates in the index fingerprint and response validation.
     reid_preprocess_version: str = "squarepad-v1"
+    reid_crop_mode: Literal["stored", "native"] = "stored"
     reid_timeout_seconds: int = Field(default=60, ge=1)
     reid_failure_cooldown_seconds: int = Field(default=30, ge=0)
     reid_max_concurrency: int = Field(default=2, ge=1, le=32)

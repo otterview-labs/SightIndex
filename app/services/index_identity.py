@@ -15,12 +15,14 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from app.config.settings import Settings
 
-COLLECTION_SUFFIXES = MappingProxyType({
-    "image": "vl_images",
-    "person_crop": "vl_person_crops",
-    "face_embedding": "face_embeddings",
-    "reid_person_crop": "reid_person_crops",
-})
+COLLECTION_SUFFIXES = MappingProxyType(
+    {
+        "image": "vl_images",
+        "person_crop": "vl_person_crops",
+        "face_embedding": "face_embeddings",
+        "reid_person_crop": "reid_person_crops",
+    }
+)
 REID_OBJECT_TYPES = frozenset({"reid_person_crop"})
 
 QWEN_MODEL_ID = "Qwen/Qwen3-VL-Embedding-2B"
@@ -58,6 +60,11 @@ def reid_space_digest(settings: Settings, *, namespace: str | None = None) -> st
             settings.milvus_metric_type.upper(),
             milvus_namespace_identity(settings) if namespace is None else namespace,
         ]
+        + (
+            ["native-source-box-png-v1"]
+            if getattr(settings, "reid_crop_mode", "stored") == "native"
+            else []
+        )
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
@@ -81,7 +88,8 @@ def milvus_collection_name(
     if object_type in reid_types:
         digest = (
             reid_space_digest(settings, namespace=namespace)
-            if space_digest is None else space_digest
+            if space_digest is None
+            else space_digest
         )
         name = f"{name}_{digest}"
     return name
@@ -104,4 +112,9 @@ def reid_index_fingerprint(
             namespace,
             collection,
         ]
+        + (
+            ["native-source-box-png-v1"]
+            if getattr(settings, "reid_crop_mode", "stored") == "native"
+            else []
+        )
     )

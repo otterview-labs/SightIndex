@@ -10,11 +10,7 @@ ReidFeedbackSource = Literal["search", "camera_link"]
 ReidEvidenceLevel = Literal["reliable", "similar", "clue", "rejected"]
 
 
-class ReidFeedbackUpsert(BaseModel):
-    query_crop_id: uuid.UUID
-    candidate_crop_id: uuid.UUID
-    same_person: bool
-    source: ReidFeedbackSource = "search"
+class ReidEvidenceSnapshot(BaseModel):
     body_score: float | None = Field(default=None, ge=-1.0, le=1.0)
     face_similarity: float | None = Field(default=None, ge=-1.0, le=1.0)
     face_reliability: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -26,6 +22,13 @@ class ReidFeedbackUpsert(BaseModel):
     fusion_score: float | None = Field(default=None, ge=-2.0, le=2.0)
     evidence_level: ReidEvidenceLevel | None = None
     decision_reason: str | None = Field(default=None, max_length=500)
+
+
+class ReidFeedbackUpsert(ReidEvidenceSnapshot):
+    query_crop_id: uuid.UUID
+    candidate_crop_id: uuid.UUID
+    same_person: bool
+    source: ReidFeedbackSource = "search"
 
 
 class ReidFeedbackRead(ORMModel):
@@ -51,6 +54,9 @@ class ReidFeedbackRead(ORMModel):
 
 class ReidMatchItem(BaseModel):
     crop_id: uuid.UUID
+    track_id: uuid.UUID | None = None
+    track_anchor_crop_id: uuid.UUID | None = None
+    cover_crop_url: str | None = None
     score: float
     image_id: uuid.UUID | None = None
     crop_url: str | None = None
@@ -147,6 +153,11 @@ class ReidCameraLink(BaseModel):
     the reference chance ceiling alone are not calibrated same-person probabilities.
     """
 
+    track_id: uuid.UUID | None = None
+    first_seen: datetime | None = None
+    last_seen: datetime | None = None
+    track_anchor_crop_id: uuid.UUID | None = None
+    cover_crop_url: str | None = None
     camera_id: uuid.UUID | None = None
     camera_name: str | None = None
     location_name: str | None = None
@@ -188,13 +199,9 @@ class ReidCameraLink(BaseModel):
 
 
 class ReidCandidatePoolCoverage(BaseModel):
-    """Observability for the global candidate pool used by camera links.
-
-    Milvus currently stores ReID vectors without camera metadata, so the link endpoint can only
-    ask for one global top-k pool and group the returned rows afterwards.  These counters expose
-    that boundary without pretending that every indexed camera was searched.  The indexed count
-    is the number of distinct cameras represented by current SQL ReID coverage markers; it is a
-    diagnostic, not a live Milvus consistency proof.
+    """Hits after retrieval and before face/attribute ranking. The indexed camera count is
+    site-wide for the active model, even for a time- or camera-restricted query. The legacy
+    global-pool path may be truncated; marked galleries retrieve independently per camera.
     """
 
     raw_hit_count: int = Field(default=0, ge=0)
@@ -271,3 +278,10 @@ class ReidRebuildResponse(BaseModel):
     failed: int = 0
     unprocessed: int = 0
     errors: list[str]
+
+
+class ReidReviewRequest(BaseModel):
+    candidate_crop_id: uuid.UUID
+    state: Literal["confirmed", "pending", "withdrawn"]
+    note: str = Field(default="", max_length=500)
+    evidence: ReidEvidenceSnapshot | None = None

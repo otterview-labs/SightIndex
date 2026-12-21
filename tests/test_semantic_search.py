@@ -57,7 +57,7 @@ def semantic_app(monkeypatch, tmp_path):
                     object_type="person_crop",
                     object_id=crop_id,
                     embedding_model=settings.visual_embedding_model,
-                    embedding_dim=2048,
+                    embedding_dim=settings.visual_embedding_dim,
                 ))
             db.commit()
         return crop_id
@@ -115,6 +115,88 @@ def test_filters_restrict_vector_scope_and_defensively_filter_results(semantic_a
     assert response.status_code == 200
     assert [item["crop_id"] for item in response.json()["items"]] == [str(wanted)]
     assert state.query.call_args.args[-1] == [wanted]
+
+
+def test_text_image_search_ranks_indexed_originals_without_person_crops(semantic_app):
+    from app.models.media import Image
+    from app.models.vectors import VLEmbedding
+
+    state = semantic_app
+    camera = uuid.uuid4()
+    with state.db() as db:
+        images = [
+            Image(image_url=f"/data/original-{index}.jpg", camera_id=camera if index < 3 else None)
+            for index in range(4)
+        ]
+        db.add_all(images)
+        db.flush()
+        ids = [image.id for image in images]
+        db.add_all([
+            VLEmbedding(
+                object_type="image",
+                object_id=image.id,
+                embedding_model=state.settings.visual_embedding_model,
+                embedding_dim=state.settings.visual_embedding_dim,
+            ) for image in images
+        ])
+        db.commit()
+
+    state.query.return_value = [
+        state.hit(ids[3], 0.99), state.hit(ids[0], 0.41),
+        state.hit(ids[1], 0.53), state.hit(ids[2], 0.10),
+    ]
+    response = state.client.post("/api/search/images", json={
+        "query": "胸部X光片", "top_k": 5, "filters": {"camera_id": str(camera)},
+    })
+
+    assert response.status_code == 200
+    assert [item["image_id"] for item in response.json()["items"]] == [str(ids[1]), str(ids[0])]
+    assert response.json()["items"][0]["image_url"] == "/data/original-1.jpg"
+    assert response.json()["items"][0]["crop_id"] is None
+    target, query, _, scope = state.query.call_args.args
+    assert (target, query, set(scope)) == ("image", "胸部X光片", set(ids[:3]))
+    status = state.client.get("/api/search/semantic/status").json()
+    assert status["indexed_images"] == 4 and status["indexed_crops"] == 0
+
+
+def test_broad_xray_search_excludes_clear_conflicts_but_keeps_close_matches(semantic_app):
+    from app.models.media import Image
+    from app.models.vectors import VLEmbedding
+    from app.services.semantic_search import XRAY_DESCRIPTION
+
+    state = semantic_app
+    with state.db() as db:
+        images = [
+            Image(image_url=f"/data/{name}.jpg")
+            for name in ("radiograph", "ambiguous", "portrait", "section")
+        ]
+        db.add_all(images)
+        db.flush()
+        radiograph, ambiguous, portrait, section = [image.id for image in images]
+        db.add_all([
+            VLEmbedding(
+                object_type="image",
+                object_id=image.id,
+                embedding_model=state.settings.visual_embedding_model,
+                embedding_dim=state.settings.visual_embedding_dim,
+            ) for image in images
+        ])
+        db.commit()
+
+    state.query.side_effect = [
+        [state.hit(portrait, 0.52), state.hit(radiograph, 0.50),
+         state.hit(section, 0.49), state.hit(ambiguous, 0.47)],
+        [state.hit(portrait, 0.60), state.hit(radiograph, 0.30)],
+        [state.hit(section, 0.57), state.hit(ambiguous, 0.49)],
+    ]
+    response = state.client.post("/api/search/images", json={"query": "Ｘ 光"})
+
+    assert response.status_code == 200
+    assert [item["image_id"] for item in response.json()["items"]] == [
+        str(radiograph), str(ambiguous),
+    ]
+    assert state.query.call_count == 3
+    assert state.query.call_args_list[0].args[1] == XRAY_DESCRIPTION
 
 
 def test_duplicate_crops_collapse_without_merging_cameras(semantic_app):
@@ -192,15 +274,38 @@ def test_empty_filtered_scope_does_not_query_vectors(semantic_app):
     state.query.assert_not_called()
 
 
-def test_disabled_rollback_and_clip_are_not_silently_enabled(semantic_app):
+def test_semantic_search_uses_provider_capability_not_the_provider_name(semantic_app):
     state = semantic_app
     state.settings.semantic_search_enabled = False
     assert state.client.post(
         "/api/search/semantic/person-crops", json={"query": "红衣"}
     ).status_code == 503
     assert state.client.get("/api/search/semantic/status").json()["enabled"] is False
+    state.query.assert_not_called()
+
     state.settings.semantic_search_enabled = True
     state.settings.visual_embedding_provider = "sentence_transformers"
+    state.settings.visual_embedding_model = "clip-image-tower"
+    state.settings.visual_embedding_text_model = "clip-text-tower"
+    state.settings.visual_embedding_dim = 512
+    wanted = state.add_crop()
+    state.query.return_value = [state.hit(wanted, 0.5)]
+    response = state.client.post(
+        "/api/search/semantic/person-crops", json={"query": "红衣"}
+    )
+    assert response.status_code == 200
+    assert response.json()["items"][0]["crop_id"] == str(wanted)
+    state.query.assert_called_once()
+
+    state.query.reset_mock()
+    state.settings.milvus_visual_collection_prefix = ""
+    assert state.client.post(
+        "/api/search/semantic/person-crops", json={"query": "红衣"}
+    ).status_code == 503
+    state.query.assert_not_called()
+
+    state.settings.milvus_visual_collection_prefix = "test_clip_v1"
+    state.settings.milvus_metric_type = "IP"
     assert state.client.post(
         "/api/search/semantic/person-crops", json={"query": "红衣"}
     ).status_code == 503

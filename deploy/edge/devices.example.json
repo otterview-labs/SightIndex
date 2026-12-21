@@ -1,0 +1,44 @@
+[
+  {
+    "device_id": "rk3588-camera-01",
+    "camera_id": "replace-with-camera-uuid",
+    "enabled": false,
+    "hardware": "rk3588",
+    "backend": "rknn",
+    "model_version": "REPLACE_WITH_CONVERTED_AND_VALIDATED_RKNN_VERSION",
+    "model_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "preprocessing_version": "REPLACE_WITH_INPUT_COLOR_LAYOUT_NORMALIZATION_VERSION",
+    "input_size": [224, 224],
+    "embedding_dim": 512,
+    "validation_status": "pending_device_validation",
+    "known_limits": ["此项仅为禁用配置模板，未提供可运行RKNN模型", "待确认算子支持、量化、颜色顺序、框坐标、近邻召回、内存及实际吞吐"]
+  },
+  {
+    "device_id": "rk3576-camera-01",
+    "camera_id": "replace-with-camera-uuid",
+    "enabled": false,
+    "hardware": "rk3576",
+    "backend": "rknn",
+    "model_version": "REPLACE_WITH_CONVERTED_AND_VALIDATED_RKNN_VERSION",
+    "model_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "preprocessing_version": "REPLACE_WITH_INPUT_COLOR_LAYOUT_NORMALIZATION_VERSION",
+    "input_size": [224, 224],
+    "embedding_dim": 512,
+    "validation_status": "pending_device_validation",
+    "known_limits": ["此项仅为禁用配置模板，未提供可运行RKNN模型", "待确认算子支持、量化、颜色顺序、框坐标、近邻召回、内存及实际吞吐"]
+  },
+  {
+    "device_id": "rtx5090-camera-01",
+    "camera_id": "replace-with-camera-uuid",
+    "enabled": false,
+    "hardware": "rtx5090",
+    "backend": "torchscript",
+    "model_version": "REPLACE_WITH_ACTUAL_CLIP_FX16_CHECKPOINT_VERSION",
+    "model_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "preprocessing_version": "t04-rgb-uint8-nhwc-fit-bicubic-224-v1",
+    "input_size": [224, 224],
+    "embedding_dim": 512,
+    "validation_status": "pending_device_validation",
+    "known_limits": ["填入实际模型SHA256后逐机位启用", "历史5090耗时不能推算RK实时路数；待设备验证近邻、内存与耗时"]
+  }
+]

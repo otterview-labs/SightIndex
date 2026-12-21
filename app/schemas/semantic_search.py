@@ -39,6 +39,8 @@ class SemanticSearchStatus(BaseModel):
     min_score: float
     total_crops: int
     indexed_crops: int
+    total_images: int = 0
+    indexed_images: int = 0
     labeled_crops: int
     attributes_enabled: bool
     auto_index_on_ingest: bool

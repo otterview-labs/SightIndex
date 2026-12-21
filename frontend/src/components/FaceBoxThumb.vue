@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 
 export interface FaceBox {
   x?: number | null;
@@ -8,16 +8,63 @@ export interface FaceBox {
   height?: number | null;
 }
 
+import { previewUrl } from "@/utils/media";
+
 const props = defineProps<{
   src: string;
   alt?: string;
   faceBox?: FaceBox | null;
   linkClass?: string;
+  previewSize?: 320 | 640;
 }>();
+
+const emit = defineEmits<{
+  loadMetric: [metric: { duration_ms: number; status: "loaded" | "failed"; preview_fallback: boolean }];
+}>();
+let loadStarted = performance.now();
+let metricReported = false;
+function reportLoad(status: "loaded" | "failed") {
+  if (metricReported) return;
+  metricReported = true;
+  emit("loadMetric", {
+    duration_ms: Math.max(0, performance.now() - loadStarted),
+    status, preview_fallback: originalFallback.value,
+  });
+}
 
 const frame = useTemplateRef<HTMLAnchorElement>("frame");
 const image = useTemplateRef<HTMLImageElement>("image");
 const boxStyle = ref<Record<string, string>>({});
+const loading = ref(true);
+const failed = ref(false);
+const originalFallback = ref(false);
+const displaySrc = computed(() =>
+  props.previewSize && !props.faceBox && !originalFallback.value
+    ? previewUrl(props.src, props.previewSize) : props.src,
+);
+function loaded() {
+  loading.value = false;
+  failed.value = false;
+  reportLoad("loaded");
+  position();
+}
+function imageError() {
+  if (!originalFallback.value && displaySrc.value !== props.src) {
+    originalFallback.value = true;
+    return;
+  }
+  loading.value = false;
+  failed.value = true;
+  reportLoad("failed");
+}
+watch(() => props.src, () => {
+  loadStarted = performance.now();
+  metricReported = false;
+  loading.value = true;
+  failed.value = false;
+  originalFallback.value = false;
+});
+
 
 function position() {
   const frameEl = frame.value;
@@ -48,6 +95,7 @@ function position() {
 let observer: ResizeObserver | undefined;
 
 onMounted(() => {
+  if (image.value?.complete && image.value.naturalWidth) loaded();
   position();
   observer = new ResizeObserver(position);
   if (frame.value) observer.observe(frame.value);
@@ -61,7 +109,7 @@ watch(() => [props.src, props.faceBox], position);
 <template>
   <a
     ref="frame"
-    :class="linkClass ?? 'observation-thumb'"
+    :class="[linkClass ?? 'observation-thumb', 'thumb-frame']"
     :href="src"
     target="_blank"
     rel="noreferrer"
@@ -69,13 +117,23 @@ watch(() => [props.src, props.faceBox], position);
     <img
       v-if="src"
       ref="image"
-      :src="src"
+      :src="displaySrc"
+      :class="{ 'thumb-failed': failed }"
       :alt="alt ?? '裁剪图'"
       loading="lazy"
       decoding="async"
-      @load="position"
+      @load="loaded"
+      @error="imageError"
     />
     <span v-else>无图</span>
-    <span v-if="faceBox" class="face-bbox" :style="boxStyle"></span>
+    <span v-if="src && loading" class="thumb-state" role="status">图片加载中…</span>
+    <span v-if="failed" class="thumb-state">图片暂不可用，点击查看原图</span>
+    <span v-if="faceBox && !failed && !loading" class="face-bbox" :style="boxStyle"></span>
   </a>
 </template>
+
+<style scoped>
+.thumb-frame { position: relative; }
+.thumb-state { position: absolute; inset: 0; display: grid; place-items: center; padding: 8px; background: var(--surface-soft, #f2f4f7); color: var(--muted, #667085); font-size: 12px; text-align: center; pointer-events: none; }
+.thumb-failed { visibility: hidden; }
+</style>

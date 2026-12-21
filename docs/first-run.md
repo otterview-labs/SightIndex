@@ -90,7 +90,7 @@ Reprocessing existing media requires a separate data-reprocessing workflow.
 | Workflow | Additional setup |
 | --- | --- |
 | Parsed-attribute search | Configure a VLM and analyze crops. Strict matching cannot match missing attributes. |
-| Semantic text search | Configure Qwen embeddings, a separate Milvus visual collection and its index. Verify coverage before enabling `SEMANTIC_SEARCH_ENABLED`. |
+| Semantic text search | Configure a visual embedding provider that supports both images and text, a separate Milvus visual collection and its index. Verify coverage before enabling `SEMANTIC_SEARCH_ENABLED`. |
 | Cross-camera candidates | Configure ReID and its index, then evaluate on a labeled dataset. |
 
 See the [container deployment guide](../deploy/containers/README.md) for semantic search setup,

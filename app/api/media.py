@@ -9,15 +9,19 @@ from sqlalchemy import func, select
 from app.api.deps import AppSettings, DBSession
 from app.models.media import Image, PersonCrop, VideoAsset
 from app.schemas.media import (
+    CameraRecordingCreate,
+    CameraRecordingRead,
     ImageRead,
     MediaCounts,
     PersonCropRead,
     StreamActionResponse,
+    StreamSamplingBudgetRead,
     VideoPlaybackRead,
     VideoProcessResponse,
     VideoStreamCountingLineUpdate,
     VideoStreamCreate,
     VideoStreamRead,
+    VideoStreamSamplingUpdate,
 )
 from app.services.frame_processing import FrameProcessingService
 from app.services.media import MediaService
@@ -129,6 +133,10 @@ def get_image_playback(
         if image.source_video_url
         else None
     )
+    if image.source_type in {"stream", "stream_frame", "stream_snapshot"}:
+        from app.services.camera_recordings import CameraRecordingService
+
+        return CameraRecordingService(db, settings).for_image(image)
     return video_playback_for_image(image, settings, asset)
 
 
@@ -151,6 +159,10 @@ def get_person_crop_playback(
         if image.source_video_url
         else None
     )
+    if image.source_type in {"stream", "stream_frame", "stream_snapshot"}:
+        from app.services.camera_recordings import CameraRecordingService
+
+        return CameraRecordingService(db, settings).for_image(image)
     return video_playback_for_image(image, settings, asset)
 
 
@@ -470,3 +482,80 @@ def stop_stream(
     message = stream_runtime.stop(stream_id)
     service.update_stream_status(stream, "stopped")
     return StreamActionResponse(stream_id=stream_id, status="stopped", message=message)
+
+
+@router.post("/camera-recordings", response_model=CameraRecordingRead)
+def register_camera_recording(payload: CameraRecordingCreate, db: DBSession, settings: AppSettings):
+    from app.services.camera_recordings import CameraRecordingService
+
+    try:
+        row = CameraRecordingService(db, settings).register(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@router.get("/camera-recordings", response_model=list[CameraRecordingRead])
+def list_camera_recordings(db: DBSession, camera_id: uuid.UUID | None = None):
+    from app.models.media import CameraRecordingSegment
+
+    stmt = select(CameraRecordingSegment).order_by(CameraRecordingSegment.start_at.desc())
+    if camera_id is not None:
+        stmt = stmt.where(CameraRecordingSegment.camera_id == camera_id)
+    return list(db.scalars(stmt.limit(500)))
+
+
+@router.delete("/camera-recordings/{segment_id}")
+def delete_camera_recording(segment_id: uuid.UUID, db: DBSession):
+    from app.models.media import CameraRecordingSegment
+
+    row = db.get(CameraRecordingSegment, segment_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Recording segment not found")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True}
+
+
+@router.patch("/streams/{stream_id}/sampling", response_model=VideoStreamRead)
+def update_stream_sampling(
+    stream_id: uuid.UUID,
+    payload: VideoStreamSamplingUpdate,
+    db: DBSession,
+    settings: AppSettings,
+):
+    stream = MediaService(db, settings).get_stream(stream_id)
+    if stream is None:
+        raise HTTPException(status_code=404, detail="Video stream not found")
+    changes = payload.model_dump(exclude_none=True)
+    if not changes:
+        raise HTTPException(status_code=400, detail="Provide a sampling or reconnect interval")
+    for key, value in changes.items():
+        setattr(stream, key, value)
+    db.commit()
+    db.refresh(stream)
+    return stream
+
+
+@router.patch("/streams/{stream_id}/budget", response_model=StreamSamplingBudgetRead)
+def update_stream_budget(
+    stream_id: uuid.UUID,
+    payload: StreamSamplingBudgetRead,
+    db: DBSession,
+    settings: AppSettings,
+):
+    from app.models.media import StreamSamplingBudget
+
+    if MediaService(db, settings).get_stream(stream_id) is None:
+        raise HTTPException(status_code=404, detail="Video stream not found")
+    row = db.get(StreamSamplingBudget, stream_id)
+    if row is None:
+        row = StreamSamplingBudget(stream_id=stream_id)
+        db.add(row)
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(row, key, value)
+    db.commit()
+    db.refresh(row)
+    return row

@@ -69,6 +69,7 @@ watch(file, (next) => {
       <input
         ref="input"
         type="file"
+        :aria-label="label"
         :accept="accept"
         :required="required && !file"
         @change="onChange"

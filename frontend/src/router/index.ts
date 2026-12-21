@@ -1,16 +1,18 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from "vue-router";
 
 export const SECTIONS = [
-  { path: "/", name: "monitor", label: "监控", title: "视频分析台" },
-  { path: "/search", name: "search", label: "检索", title: "检索" },
-  { path: "/observations", name: "observations", label: "观察表", title: "观察表" },
-  { path: "/faces", name: "faces", label: "人脸库", title: "人脸库" },
-  { path: "/reid", name: "reid", label: "找人", title: "以图找人" },
-  { path: "/chat-ui", name: "chat", label: "Chat", title: "Chat" },
+  { path: "/", name: "home", group: "工作台", label: "首页", title: "搜索画面" },
+  { path: "/monitor", name: "monitor", group: "工作台", label: "监控", title: "视频分析台" },
+  { path: "/search", name: "search", group: "检索与核对", label: "搜索", title: "搜索" },
+  { path: "/observations", name: "observations", group: "检索与核对", label: "观察表", title: "观察表" },
+  { path: "/faces", name: "faces", group: "人员管理", label: "人脸库", title: "人脸库" },
+  { path: "/reid", name: "reid", group: "检索与核对", label: "以图找人", title: "以图找人" },
+  { path: "/chat-ui", name: "chat", group: "检索与核对", label: "问图", title: "问图" },
 ] as const;
 
 const routes: RouteRecordRaw[] = [
-  { path: "/", name: "monitor", component: () => import("@/views/MonitorView.vue") },
+  { path: "/", name: "home", component: () => import("@/views/HomeView.vue") },
+  { path: "/monitor", name: "monitor", component: () => import("@/views/MonitorView.vue") },
   { path: "/search", name: "search", component: () => import("@/views/SearchView.vue") },
   {
     path: "/observations",

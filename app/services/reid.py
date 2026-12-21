@@ -6,6 +6,7 @@ from time import monotonic
 from urllib import error, request
 
 from app.config.settings import Settings
+from app.services.reid_timings import measure_stage
 
 BATCH_LIMIT = 16
 
@@ -204,6 +205,7 @@ class ReidEmbeddingService:
         if mismatch:
             raise ReidRuntimeError(f"ReID service identity mismatch: {mismatch}")
 
+    @measure_stage("encode_rpc")
     def _post(
         self,
         suffix: str,
@@ -275,6 +277,7 @@ class ReidEmbeddingService:
         return remaining
 
 
+@measure_stage("read_encode")
 def _encode(image_path: Path) -> str:
     try:
         return base64.b64encode(image_path.read_bytes()).decode("ascii")

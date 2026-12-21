@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
 from app.models.types import GUID, json_type
@@ -139,6 +139,12 @@ class PersonObservationIndex(Base):
 
 
 class VideoStream(Base):
+    sampling_budget: Mapped["StreamSamplingBudget | None"] = relationship(
+        "StreamSamplingBudget", uselist=False, lazy="selectin", viewonly=True
+    )
+    pipeline_health: Mapped["StreamPipelineHealth | None"] = relationship(
+        "StreamPipelineHealth", uselist=False, lazy="selectin", viewonly=True
+    )
     __tablename__ = "video_streams"
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
@@ -173,3 +179,90 @@ class VideoStream(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
+
+class StreamCaptureSession(Base):
+    """One decoder connection; reconnects never reuse a track namespace."""
+
+    __tablename__ = "stream_capture_sessions"
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    stream_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False, index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SingleCameraTrack(Base):
+    """A continuous positional appearance, never a named person identity."""
+
+    __tablename__ = "single_camera_tracks"
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True)
+    session_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False, index=True)
+    camera_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), index=True)
+    location_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), index=True)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # RTSP PTS is an offset, not a source wall-clock timestamp. NULL means unavailable.
+    source_first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    source_last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    first_crop_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    last_crop_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    best_crop_id: Mapped[uuid.UUID | None] = mapped_column(GUID())
+    best_quality: Mapped[float | None] = mapped_column(Float)
+
+
+class TrackMember(Base):
+    __tablename__ = "track_members"
+    track_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("single_camera_tracks.id", ondelete="CASCADE"), primary_key=True
+    )
+    crop_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("person_crops.id", ondelete="CASCADE"), primary_key=True, unique=True
+    )
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    source_offset_seconds: Mapped[float | None] = mapped_column(Float)
+    source_time_basis: Mapped[str | None] = mapped_column(String)
+    quality: Mapped[float | None] = mapped_column(Float)
+
+
+class CameraRecordingSegment(Base):
+    """A locally registered recording interval; registration never contacts a camera."""
+
+    __tablename__ = "camera_recording_segments"
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    camera_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False, index=True)
+    video_url: Mapped[str] = mapped_column(String, nullable=False)
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    time_basis: Mapped[str] = mapped_column(String, nullable=False)
+    clock_offset_seconds: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class StreamPipelineHealth(Base):
+    __tablename__ = "stream_pipeline_health"
+    stream_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("video_streams.id", ondelete="CASCADE"), primary_key=True
+    )
+    last_capture_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_detection_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_ingest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    capture_ms: Mapped[float | None] = mapped_column(Float)
+    detection_ms: Mapped[float | None] = mapped_column(Float)
+    ingest_ms: Mapped[float | None] = mapped_column(Float)
+    stage: Mapped[str] = mapped_column(String, nullable=False, default="starting")
+    skipped_detection_frames: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_skip_reason: Mapped[str | None] = mapped_column(String)
+    error_stage: Mapped[str | None] = mapped_column(String)
+    error: Mapped[str | None] = mapped_column(String)
+
+
+class StreamSamplingBudget(Base):
+    __tablename__ = "stream_sampling_budgets"
+    stream_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("video_streams.id", ondelete="CASCADE"), primary_key=True
+    )
+    motion_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    motion_threshold: Mapped[float] = mapped_column(Float, nullable=False, default=3.0)
+    full_frame_interval_seconds: Mapped[float] = mapped_column(Float, nullable=False, default=30.0)
+    detection_budget_ms_per_minute: Mapped[float] = mapped_column(Float, nullable=False, default=0)

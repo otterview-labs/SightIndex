@@ -2,7 +2,7 @@
 # One-entry manage script for the SightIndex container deployment.
 #
 # Wraps docker compose with the env file, release directory, overlay compose
-# files, and profiles used by the sightindex-bj-test deployment, so operators
+# files, and profiles used by the sightindex-example deployment, so operators
 # do not hand-assemble --env-file/-f/--profile combinations.
 #
 # Usage:
@@ -27,7 +27,7 @@
 #              (requires the QWEN_* keys in the env file)
 #   semantic  + semantic-search API settings overlay
 #
-# Defaults resolve for /data/sightindex-bj-test; override with SIGHTINDEX_ROOT
+# Defaults resolve for /data/sightindex-example; override with SIGHTINDEX_ROOT
 # or the flags. Release defaults to active-release after successful acceptance,
 # otherwise the newest non-pending release with a base compose file.
 # Overlay compose files (compose.embedding.yaml,
@@ -37,7 +37,7 @@
 set -euo pipefail
 
 SCRIPT_DIRECTORY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-DEFAULT_ROOT="/data/sightindex-bj-test"
+DEFAULT_ROOT="/data/sightindex-example"
 # Installed ROOT/manage.sh is self-scoped; the source-tree script retains its
 # backward-compatible default. An explicit environment or --root may override it.
 if [ -d "$SCRIPT_DIRECTORY/releases" ] || [ -f "$SCRIPT_DIRECTORY/project-name" ]; then
@@ -160,7 +160,7 @@ if [ -e "$ROOT/project-name" ] || [ -L "$ROOT/project-name" ]; then
     echo "Invalid accepted project name." >&2; exit 1
   fi
 fi
-PROJECT_NAME="${PROJECT_NAME:-${configured_project:-${accepted_project:-sightindex-bj-test}}}"
+PROJECT_NAME="${PROJECT_NAME:-${configured_project:-${accepted_project:-sightindex-example}}}"
 if ! [[ "$PROJECT_NAME" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]]; then
   echo "Invalid Compose project name." >&2; exit 2
 fi

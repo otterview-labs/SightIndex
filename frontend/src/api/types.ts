@@ -49,6 +49,8 @@ export interface SemanticSearchStatus {
   min_score: number;
   total_crops: number;
   indexed_crops: number;
+  total_images?: number;
+  indexed_images?: number;
   labeled_crops: number;
   attributes_enabled: boolean;
   auto_index_on_ingest: boolean;

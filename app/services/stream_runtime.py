@@ -5,6 +5,7 @@ import time
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -16,7 +17,10 @@ from app.services.appearance_tracker import AppearanceTracker
 from app.services.capture_process import CaptureProcess
 from app.services.crop_quality import measure_person_roi
 from app.services.frame_processing import Detection, FrameProcessingService
+from app.services.stream_budget import StreamBudgetPolicy, StreamDetectionBudget
+from app.services.stream_health import StreamHealthService
 from app.services.time_utils import local_now
+from app.services.tracks import TrackService
 from app.services.vector_index_queue import VectorQueueFullError
 from app.services.video_processing import CountingLine, PersonTrack, VideoProcessingService
 
@@ -115,12 +119,16 @@ class StreamRuntime:
             next_track_id = 1
             visits = AppearanceTracker(
                 match_distance=settings.person_crop_visit_match_distance,
-                idle_seconds=settings.person_crop_visit_idle_seconds,
+                idle_seconds=max(
+                    settings.person_crop_visit_idle_seconds, stream.frame_interval_seconds * 2
+                ),
                 max_seconds=settings.person_crop_visit_max_seconds,
                 max_samples_per_visit=settings.person_crop_visit_max_samples,
                 min_sample_interval_seconds=settings.person_crop_visit_sample_interval_seconds,
                 quality_improvement_ratio=settings.person_crop_visit_quality_improvement_ratio,
+                use_box_assignment=settings.person_detector.lower() == "focusai",
             )
+            detection_budget = StreamDetectionBudget()
             previous_frame_reference = None
             warmup_frames_remaining = int(settings.stream_warmup_frames)
             last_diagnostic_at = 0.0
@@ -136,6 +144,9 @@ class StreamRuntime:
                 pass
             if capture is None or not capture.isOpened():
                 stream.consecutive_read_failures += 1
+                StreamHealthService(db).fail(
+                    stream.id, "capture", "Could not open stream within the configured timeout"
+                )
                 self._set_stream_error(
                     db,
                     stream,
@@ -145,9 +156,13 @@ class StreamRuntime:
                 db.close()
                 stop_event.wait(reconnect_interval)
                 continue
+            capture_session = TrackService(db).start_session(stream.id, local_now(settings))
+            db.commit()
             try:
                 while not stop_event.is_set():
                     read_timed_out = False
+                    stage_started = time.monotonic()
+                    pipeline_stage = "capture"
                     try:
                         ok, frame = capture.read()
                     except InterruptedError:
@@ -162,8 +177,15 @@ class StreamRuntime:
                         reason = (
                             "Frame read timed out" if read_timed_out else "Failed to read frame"
                         )
+                        StreamHealthService(db).fail(stream.id, "capture", reason)
                         self._set_stream_error(db, stream, reason, status="error")
                         break
+                    StreamHealthService(db).record(
+                        stream.id,
+                        "capture",
+                        datetime.now(UTC),
+                        (time.monotonic() - stage_started) * 1000,
+                    )
                     if time.monotonic() - last_read_heartbeat >= 5:
                         stream.last_frame_read_at = datetime.now(UTC)
                         stream.consecutive_read_failures = 0
@@ -200,6 +222,40 @@ class StreamRuntime:
                         frame_reference if frame_reference is not None else previous_frame_reference
                     )
                     db.refresh(stream)
+                    policy_row = stream.sampling_budget
+                    budget_policy = (
+                        StreamBudgetPolicy(
+                            **{
+                                name: getattr(policy_row, name)
+                                for name in (
+                                    "motion_enabled",
+                                    "motion_threshold",
+                                    "full_frame_interval_seconds",
+                                    "detection_budget_ms_per_minute",
+                                )
+                            }
+                        )
+                        if policy_row is not None
+                        else StreamBudgetPolicy()
+                    )
+                    budget_idle = (
+                        budget_policy.full_frame_interval_seconds * 2
+                        if budget_policy.motion_enabled
+                        or budget_policy.detection_budget_ms_per_minute > 0
+                        else 0
+                    )
+                    visits.idle_seconds = max(
+                        settings.person_crop_visit_idle_seconds,
+                        stream.frame_interval_seconds * 2,
+                        budget_idle,
+                    )
+                    if not detection_budget.should_detect(
+                        frame, cv2, time.monotonic(), budget_policy
+                    ):
+                        StreamHealthService(db).skip(stream.id, detection_budget.last_reason)
+                        db.commit()
+                        stop_event.wait(stream.frame_interval_seconds)
+                        continue
                     next_line_value = self._counting_line_value(stream.counting_line)
                     if next_line_value != counting_line_value:
                         counting_line_value = next_line_value
@@ -207,13 +263,45 @@ class StreamRuntime:
                         tracks = {}
                         next_track_id = 1
                     frame_url, frame_path, captured_at = self._write_frame_file(stream, frame, cv2)
+                    received_epoch = getattr(capture, "last_received_at", None)
+                    if isinstance(received_epoch, (int, float)):
+                        captured_at = datetime.fromtimestamp(received_epoch, captured_at.tzinfo)
                     processor = FrameProcessingService(db, settings)
+                    pipeline_stage = "detection"
+                    stage_started = time.monotonic()
                     raw_detections = processor.detect_image_path(frame_path)
+                    vehicle_detections = [
+                        d
+                        for d in raw_detections
+                        if d.label
+                        in {"car", "truck", "bus", "motorcycle", "bicycle", "van", "train"}
+                    ]
                     frame_height, frame_width = frame.shape[:2]
                     detections = processor.quality_filter_detections(
                         raw_detections, frame_width, frame_height
                     )
+                    detection_elapsed_ms = (time.monotonic() - stage_started) * 1000
+                    detection_budget.detected(
+                        frame, cv2, time.monotonic(), detection_elapsed_ms, budget_policy
+                    )
+                    StreamHealthService(db).record(
+                        stream.id,
+                        "detection",
+                        datetime.now(UTC),
+                        detection_elapsed_ms,
+                    )
                     if counting_line is not None:
+                        detections = self._first_sightings(
+                            detections, frame, visits, retain_all=True
+                        )
+                        TrackService(db).observe(
+                            list(visits.observed_tracks().values()),
+                            capture_session,
+                            captured_at,
+                            stream.camera_id,
+                            stream.location_id,
+                            source_at=self._verified_source_time(capture),
+                        )
                         crossings = []
                         tracks_before_crossing = {
                             track_id: replace(track) for track_id, track in tracks.items()
@@ -230,9 +318,10 @@ class StreamRuntime:
                             max_idle_seconds=max(
                                 settings.line_crossing_track_idle_seconds,
                                 stream.frame_interval_seconds * 2.0,
+                                budget_idle,
                             ),
                         )
-                        if not crossings:
+                        if not crossings and not vehicle_detections:
                             reason = self._skip_reason(raw_detections, detections)
                             last_diagnostic_at = self._log_diagnostic(
                                 settings=settings,
@@ -246,6 +335,7 @@ class StreamRuntime:
                                 counting_line_set=True,
                                 frame_path=frame_path,
                             )
+                            db.commit()
                             frame_path.unlink(missing_ok=True)
                             stop_event.wait(stream.frame_interval_seconds)
                             continue
@@ -259,7 +349,25 @@ class StreamRuntime:
                             for crossing in crossings
                         ]
                         try:
-                            crops = processor.process_image(image, detections=crossing_detections)
+                            pipeline_stage = "ingest"
+                            stage_started = time.monotonic()
+                            crops = self._process_frame_transaction(
+                                processor,
+                                image,
+                                [*crossing_detections, *vehicle_detections],
+                                partial(
+                                    self._finalize_stream_frame,
+                                    db,
+                                    stream,
+                                    image,
+                                    capture_session,
+                                    captured_at,
+                                    stage_started,
+                                    capture,
+                                    count_service=count_service,
+                                    crossings=crossings,
+                                ),
+                            )
                         except VectorQueueFullError as exc:
                             tracks = tracks_before_crossing
                             next_track_id = next_track_id_before_crossing
@@ -279,21 +387,8 @@ class StreamRuntime:
                             )
                             stop_event.wait(backoff_seconds)
                             continue
+                        self._refresh_crossing_identity(db, image, crops, count_service)
                         self._try_index_frame_image(db, image, settings)
-                        crops_by_detection_index = count_service._crops_by_detection_index(crops)
-                        count_service._create_line_crossing_events(
-                            crossings=crossings,
-                            crops_by_detection_index=crops_by_detection_index,
-                            counted_at=captured_at,
-                            camera_id=stream.camera_id,
-                            location_id=stream.location_id,
-                            stream_id=stream.id,
-                            image=image,
-                        )
-                        stream.last_frame_image_id = image.id
-                        stream.status = "running"
-                        stream.last_error = None
-                        db.commit()
                         queue_backpressure_failures = 0
                         last_diagnostic_at = self._log_diagnostic(
                             settings=settings,
@@ -308,13 +403,30 @@ class StreamRuntime:
                             frame_path=frame_path,
                             force=True,
                         )
-                    elif detections or settings.stream_store_empty_frames:
+                    elif detections or vehicle_detections or settings.stream_store_empty_frames:
                         # With a counting line the crossing already picks the one frame worth
                         # storing; without one, every frame of a stationary person qualifies.
                         visits_before_frame = visits.snapshot()
-                        if detections and settings.person_crop_dedupe_enabled:
-                            detections = self._first_sightings(detections, frame, visits)
-                            if not detections and not settings.stream_store_empty_frames:
+                        if detections:
+                            detections = self._first_sightings(
+                                detections,
+                                frame,
+                                visits,
+                                retain_all=not settings.person_crop_dedupe_enabled,
+                            )
+                            TrackService(db).observe(
+                                list(visits.observed_tracks().values()),
+                                capture_session,
+                                captured_at,
+                                stream.camera_id,
+                                stream.location_id,
+                                source_at=self._verified_source_time(capture),
+                            )
+                            if (
+                                not detections
+                                and not vehicle_detections
+                                and not settings.stream_store_empty_frames
+                            ):
                                 last_diagnostic_at = self._log_diagnostic(
                                     settings=settings,
                                     stream=stream,
@@ -327,12 +439,39 @@ class StreamRuntime:
                                     counting_line_set=False,
                                     frame_path=frame_path,
                                 )
+                                db.commit()
                                 frame_path.unlink(missing_ok=True)
                                 stop_event.wait(stream.frame_interval_seconds)
                                 continue
                         image = self._create_frame_image(db, stream, frame_url, captured_at)
                         try:
-                            crops = processor.process_image(image, detections=detections)
+                            pipeline_stage = "ingest"
+                            stage_started = time.monotonic()
+                            crops = self._process_frame_transaction(
+                                processor,
+                                image,
+                                [*detections, *vehicle_detections],
+                                partial(
+                                    self._finalize_stream_frame,
+                                    db,
+                                    stream,
+                                    image,
+                                    capture_session,
+                                    captured_at,
+                                    stage_started,
+                                    capture,
+                                ),
+                            )
+                            if settings.person_crop_dedupe_enabled:
+                                saved_tokens = {
+                                    crop.bbox["sampling_visit_token"]
+                                    for crop in crops
+                                    if isinstance(crop.bbox.get("sampling_visit_token"), str)
+                                }
+                                visits.rollback_retained(
+                                    set(visits.retained_tokens().values()) - saved_tokens,
+                                    visits_before_frame,
+                                )
                         except VectorQueueFullError as exc:
                             # This frame is being dropped, so its visits were never stored.
                             visits.restore(visits_before_frame)
@@ -352,21 +491,7 @@ class StreamRuntime:
                             )
                             stop_event.wait(backoff_seconds)
                             continue
-                        if settings.person_crop_dedupe_enabled:
-                            saved_tokens = {
-                                crop.bbox["sampling_visit_token"]
-                                for crop in crops
-                                if isinstance(crop.bbox.get("sampling_visit_token"), str)
-                            }
-                            attempted_tokens = set(visits.retained_tokens().values())
-                            visits.rollback_retained(
-                                attempted_tokens - saved_tokens, visits_before_frame
-                            )
                         self._try_index_frame_image(db, image, settings)
-                        stream.last_frame_image_id = image.id
-                        stream.status = "running"
-                        stream.last_error = None
-                        db.commit()
                         queue_backpressure_failures = 0
                         last_diagnostic_at = self._log_diagnostic(
                             settings=settings,
@@ -394,38 +519,158 @@ class StreamRuntime:
                             counting_line_set=False,
                             frame_path=frame_path,
                         )
+                        db.commit()
                         frame_path.unlink(missing_ok=True)
                     stop_event.wait(stream.frame_interval_seconds)
             except Exception:
                 db.rollback()
                 logger.exception("Frame processing failed for stream %s", stream_id)
+                StreamHealthService(db).fail(
+                    stream.id, pipeline_stage, "Frame processing failed; reconnecting"
+                )
                 self._set_stream_error(db, stream, "Frame processing failed; reconnecting")
             finally:
                 try:
                     capture.release()
                 except RuntimeError:
                     # The decoder process survived SIGTERM and SIGKILL (e.g. stuck in an
-                    # uninterruptible kernel/GPU-driver wait). Losing this thread would leave
-                    # the stream stuck until someone notices and restarts it by hand; log and
-                    # keep the reconnect loop alive instead, even though this process is now
-                    # abandoned as an orphan until it eventually exits on its own.
+                    # uninterruptible kernel/GPU-driver wait). Suspend reconnect rather than
+                    # creating another decoder owner for the same camera. The visible error
+                    # remains available for recovery after the decoder/driver is repaired.
                     logger.exception("Could not reap decoder process for stream %s", stream_id)
+                    self._set_stream_error(
+                        db, stream, "Decoder could not be reaped; reconnect suspended"
+                    )
+                    with self._lock:
+                        self._restart_on_shutdown.discard(stream_id)
+                    stop_event.set()
                 finally:
+                    db.rollback()
+                    session_row = db.get(type(capture_session), capture_session.id)
+                    if session_row is not None:
+                        session_row.ended_at = local_now(settings)
+                        db.commit()
                     db.close()
             stop_event.wait(reconnect_interval)
 
         self._mark_stopped(stream_id)
 
     @staticmethod
+    def _process_frame_transaction(processor, image, detections, finalize):
+        """Attach stream facts inside the crop/outbox transaction, before its first commit."""
+        db = processor.db
+        previous = db.info.get("stream_frame_finalize")
+        finalized = False
+
+        def finalize_once(crops):
+            nonlocal finalized
+            if not finalized:
+                finalize(crops)
+                finalized = True
+
+        db.info["stream_frame_finalize"] = finalize_once
+        try:
+            crops = processor.process_image(image, detections=detections)
+            if not finalized:  # Also supports small custom processors without a commit hook.
+                finalize_once(crops)
+                db.commit()
+            return crops
+        finally:
+            if previous is None:
+                db.info.pop("stream_frame_finalize", None)
+            else:
+                db.info["stream_frame_finalize"] = previous
+
+    @staticmethod
+    def _finalize_stream_frame(
+        db,
+        stream,
+        image,
+        capture_session,
+        captured_at,
+        stage_started,
+        capture,
+        crops,
+        *,
+        count_service=None,
+        crossings=None,
+    ):
+        TrackService(db).record_samples(
+            crops,
+            capture_session,
+            captured_at,
+            source_offset_seconds=getattr(capture, "last_source_offset_seconds", None),
+            source_at=StreamRuntime._verified_source_time(capture),
+            source_time_basis=getattr(capture, "last_source_time_basis", None),
+        )
+        if count_service is not None:
+            count_service._create_line_crossing_events(
+                crossings=crossings,
+                crops_by_detection_index=count_service._crops_by_detection_index(crops),
+                counted_at=captured_at,
+                camera_id=stream.camera_id,
+                location_id=stream.location_id,
+                stream_id=stream.id,
+                image=image,
+            )
+        StreamHealthService(db).record(
+            stream.id,
+            "ingest",
+            datetime.now(UTC),
+            (time.monotonic() - stage_started) * 1000,
+        )
+        stream.last_frame_image_id = image.id
+        stream.status = "running"
+        stream.last_error = None
+
+    @staticmethod
+    def _refresh_crossing_identity(db, image, crops, count_service):
+        """Face work may finish after the atomic crop/count commit; enrich without duplication."""
+        from sqlalchemy import select
+
+        from app.models.events import CountingEvent
+
+        by_crop = {crop.id: crop for crop in crops}
+        for counted in db.scalars(
+            select(CountingEvent).where(
+                CountingEvent.image_id == image.id, CountingEvent.crop_id.in_(by_crop)
+            )
+        ):
+            crop = by_crop[counted.crop_id]
+            event = count_service._recognition_event_for_crop(crop)
+            if crop.identity_is_protected and event and event.person_id != crop.person_id:
+                event = None
+            counted.person_id = event.person_id if event and event.person_id else crop.person_id
+            counted.recognition_event_id = event.id if event else None
+            counted.unknown_cluster_id = event.unknown_cluster_id if event else None
+        db.commit()
+
+    @staticmethod
+    def _verified_source_time(capture):
+        source = getattr(capture, "last_source_at", None)
+        basis = getattr(capture, "last_source_time_basis", None)
+        if (
+            basis in {"rtcp_ntp", "vendor_capture"}
+            and isinstance(source, datetime)
+            and source.tzinfo is not None
+            and source.utcoffset() is not None
+        ):
+            return source
+        return None
+
+    @staticmethod
     def _first_sightings(
         detections: list[Detection],
         frame: object,
         visits: AppearanceTracker,
+        *,
+        retain_all: bool = False,
     ) -> list[Detection]:
         """Keep first sightings and bounded ROI-quality improvements, without identity claims."""
 
         height, width = frame.shape[:2]
         centers = []
+        boxes = []
         qualities: list[float | None] = []
         measured_detections: list[Detection] = []
         for detection in detections:
@@ -434,6 +679,7 @@ class StreamRuntime:
             y = float(bbox.get("y", 0))
             box_width = float(bbox.get("width", 0))
             box_height = float(bbox.get("height", 0))
+            boxes.append((x, y, x + box_width, y + box_height))
             centers.append(
                 ((x + box_width / 2) / max(width, 1), (y + box_height / 2) / max(height, 1))
             )
@@ -444,17 +690,24 @@ class StreamRuntime:
                 if quality is not None
                 else detection
             )
-        retained = visits.new_visits(centers, time.monotonic(), qualities=qualities)
+        retained = visits.new_visits(
+            centers,
+            time.monotonic(),
+            qualities=qualities,
+            boxes=boxes if visits.use_box_assignment else None,
+        )
         tokens = visits.retained_tokens()
+        track_ids = visits.observed_tracks()
         return [
             replace(
                 measured_detections[index],
                 bbox={
                     **measured_detections[index].bbox,
-                    "sampling_visit_token": tokens[index],
+                    "sampling_visit_token": tokens.get(index),
+                    "track_id": track_ids[index],
                 },
             )
-            for index in retained
+            for index in (range(len(detections)) if retain_all else retained)
         ]
 
     def _write_frame_file(
@@ -531,6 +784,7 @@ class StreamRuntime:
             "Vector index queue full; crop/index transaction rolled back; "
             f"retrying stream after {backoff_seconds:.1f}s: {error}"
         )
+        StreamHealthService(db).fail(stream.id, "ingest", message)
         self._set_stream_error(db, stream, message, status="running")
         logger.warning(
             "stream_backpressure stream_id=%s failures=%s backoff_seconds=%.1f error=%s",
@@ -617,6 +871,11 @@ class StreamRuntime:
     def _set_stream_error(
         self, db: Session, stream: VideoStream, message: str, status: str = "error"
     ) -> None:
+        from app.models.media import StreamPipelineHealth
+
+        health = db.get(StreamPipelineHealth, stream.id)
+        stage = health.error_stage if health is not None and health.error_stage else "capture"
+        StreamHealthService(db).fail(stream.id, stage, message)
         stream.status = status
         stream.last_error = message
         db.add(stream)
@@ -714,6 +973,10 @@ class StreamRuntime:
         if burst_size <= 1:
             return frame
         best_frame = frame
+        best_received = getattr(capture, "last_received_at", None)
+        best_offset = getattr(capture, "last_source_offset_seconds", None)
+        best_source = getattr(capture, "last_source_at", None)
+        best_basis = getattr(capture, "last_source_time_basis", None)
         best_score = self._sharpness_score(frame, cv2)
         for _ in range(burst_size - 1):
             if stop_event.is_set():
@@ -728,6 +991,16 @@ class StreamRuntime:
             if score > best_score:
                 best_score = score
                 best_frame = next_frame
+                best_received = getattr(capture, "last_received_at", None)
+                best_offset = getattr(capture, "last_source_offset_seconds", None)
+                best_source = getattr(capture, "last_source_at", None)
+                best_basis = getattr(capture, "last_source_time_basis", None)
+        # Keep timing attached to the chosen frame rather than the last burst read.
+        if hasattr(capture, "last_received_at"):
+            capture.last_received_at = best_received
+            capture.last_source_offset_seconds = best_offset
+            capture.last_source_at = best_source
+            capture.last_source_time_basis = best_basis
         return best_frame
 
     def _sharpness_score(self, frame: object, cv2: object) -> float:

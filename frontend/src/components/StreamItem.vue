@@ -7,7 +7,7 @@ import CountingLineCanvas, {
   lineToPoints,
   type LinePoint,
 } from "@/components/CountingLineCanvas.vue";
-import { maskUrl, shortId } from "@/utils/format";
+import { fmtTime, maskUrl, shortId } from "@/utils/format";
 
 const props = defineProps<{
   stream: VideoStream;
@@ -109,6 +109,12 @@ watch(
         <span>最后帧 {{ shortId(stream.last_frame_image_id) }}</span>
         <span>连续读帧失败 {{ stream.consecutive_read_failures ?? 0 }} 次</span>
         <span v-if="stream.last_error">{{ stream.last_error }}</span>
+      </div>
+      <div v-if="stream.pipeline_health" class="media-meta">
+        <span>最近取帧 {{ fmtTime(stream.pipeline_health.last_capture_at) }} · {{ stream.pipeline_health.capture_ms?.toFixed(0) ?? '—' }}ms</span>
+        <span>最近检测 {{ fmtTime(stream.pipeline_health.last_detection_at) }} · {{ stream.pipeline_health.detection_ms?.toFixed(0) ?? '—' }}ms</span>
+        <span>最近入库 {{ fmtTime(stream.pipeline_health.last_ingest_at) }} · {{ stream.pipeline_health.ingest_ms?.toFixed(0) ?? '—' }}ms</span>
+        <span v-if="stream.pipeline_health.error">故障阶段 {{ stream.pipeline_health.error_stage }}：{{ stream.pipeline_health.error }}</span>
       </div>
       <div class="stream-actions">
         <button

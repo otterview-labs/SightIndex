@@ -1,8 +1,10 @@
 """A bounded RTSP decoder lifetime, including native calls that ignore timeouts."""
 
+import math
 import multiprocessing
 import threading
 import time
+from datetime import datetime
 from multiprocessing.connection import Connection
 from typing import Any
 
@@ -20,7 +22,26 @@ def _decode(connection: Connection, source: str, options: dict[str, Any]) -> Non
         capture = open_video_capture(cv2, source, Settings(_env_file=None, **options))
         connection.send(capture.isOpened())
         while capture.isOpened() and connection.recv() == "read":
-            connection.send(capture.read())
+            ok, frame = capture.read()
+            # PTS is useful for ordering within this connection but is not a wall clock.
+            try:
+                offset_ms = float(capture.get(cv2.CAP_PROP_POS_MSEC)) if ok else 0.0
+                offset = offset_ms / 1000 if math.isfinite(offset_ms) and offset_ms > 0 else None
+            except Exception:
+                offset = None  # Optional decoder timing must never discard a usable frame.
+            connection.send(
+                (
+                    ok,
+                    frame,
+                    {
+                        "source_offset_seconds": offset,
+                        # OpenCV does not expose an RTCP/NTP frame clock. A future decoder adapter
+                        # may supply timezone-aware source_at + rtcp_ntp/vendor_capture provenance.
+                        "source_at": None,
+                        "source_time_basis": None,
+                    },
+                )
+            )
     except (EOFError, BrokenPipeError, OSError):
         pass
     finally:
@@ -42,6 +63,10 @@ class CaptureProcess:
         self._connection, child = context.Pipe()
         self._stop_event = stop_event
         self._read_timeout = settings.rtsp_read_timeout_ms / 1000.0
+        self.last_source_at: datetime | None = None
+        self.last_source_time_basis: str | None = None
+        self.last_source_offset_seconds: float | None = None
+        self.last_received_at: float | None = None
         self._opened = False
         self._closed = False
         options = {
@@ -82,7 +107,31 @@ class CaptureProcess:
 
     def read(self) -> tuple[bool, Any]:
         self._connection.send("read")
-        return self._receive(self._read_timeout)
+        packet = self._receive(self._read_timeout)
+        self.last_received_at = time.time()
+        metadata = packet[2] if len(packet) > 2 else None
+        self.last_source_at = None
+        self.last_source_time_basis = None
+        self.last_source_offset_seconds = metadata if isinstance(metadata, (int, float)) else None
+        if isinstance(metadata, dict):
+            self.last_source_offset_seconds = metadata.get("source_offset_seconds")
+            basis, raw_source = metadata.get("source_time_basis"), metadata.get("source_at")
+            if basis in {"rtcp_ntp", "vendor_capture"} and isinstance(raw_source, str):
+                try:
+                    source = datetime.fromisoformat(raw_source.replace("Z", "+00:00"))
+                    if source.tzinfo is not None and source.utcoffset() is not None:
+                        self.last_source_at, self.last_source_time_basis = source, basis
+                except ValueError:
+                    pass
+        offset = self.last_source_offset_seconds
+        if (
+            isinstance(offset, bool)
+            or not isinstance(offset, (int, float))
+            or not math.isfinite(offset)
+            or offset < 0
+        ):
+            self.last_source_offset_seconds = None
+        return packet[0], packet[1]
 
     def release(self) -> None:
         if self._closed:

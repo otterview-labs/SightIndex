@@ -29,8 +29,12 @@ async function mountView(context, overrides = {}) {
   };
   const mocks = {
     vue,
+    "vue-router": { useRouter: () => ({ push() {} }), useRoute: () => ({ query: {} }) },
     "@/api/client": { search: api, attributes: {} },
+    "@/components/ImageSearchPanel.vue": {},
+    "@/components/VehicleSearchPanel.vue": {},
     "@/components/EmptyState.vue": {},
+    "@/components/ConsoleIcon.vue": {},
     "@/components/SearchResultCard.vue": {},
     "@/composables/useToast": {
       useToast: () => ({ showError: error => calls.errors.push(error), toast() {} }),
@@ -42,6 +46,7 @@ async function mountView(context, overrides = {}) {
         cameraOptions: vue.ref([]), refresh: async () => {},
       }),
     },
+    "@/utils/searchIntent": { isAttendanceQuery: () => false },
     "@/utils/format": { DISPLAY_TIME_ZONE: "Asia/Shanghai" },
   };
   const { descriptor } = parse(readFileSync(filename, "utf8"), { filename });
@@ -74,6 +79,18 @@ async function mountView(context, overrides = {}) {
   await vue.nextTick();
   return { state, calls };
 }
+
+test("a named camera and yesterday become the actual request filters", async context => {
+  const {state,calls}=await mountView(context);
+  state.cameraOptions.value=[{id:"west",name:"西门"}];
+  await state.runSearch("昨天西门戴帽的人");
+  const payload=calls.semantic[0];
+  assert.equal(payload.query,"戴帽的人");
+  assert.equal(payload.filters.camera_id,"west");
+  assert.equal(new Date(payload.filters.end_time)-new Date(payload.filters.start_time),86400000-1);
+  assert.equal(state.applied.value.cameraName,"西门");
+  assert.equal(state.applied.value.query,payload.query);
+});
 
 test("configured Qwen defaults to an explicit semantic request", async context => {
   const { state, calls } = await mountView(context);
@@ -181,8 +198,14 @@ function loadCard(name) {
   });
   const mocks = {
     vue,
+    "vue-router": { RouterLink: vue.defineComponent({
+      props: ["to"], setup: (_, { slots }) => () => vue.h("a", slots.default?.()),
+    }) },
     "@/components/VideoPlaybackButton.vue": { default: playbackStub },
+    "@/components/ConsoleIcon.vue": { default: vue.defineComponent({ render: () => null }) },
+    "@/composables/useSummary": { useSummary: () => ({ streams: vue.ref([]) }) },
     "@/utils/attributes": { structuredAttributeChips: () => [] },
+    "@/utils/media": { previewUrl: url => url || "" },
     "@/utils/format": {
       fmtTime: value => value || "未记录时间", formatScore: String,
       shortId: value => value || "-", shortText: String,

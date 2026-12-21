@@ -151,7 +151,7 @@ RTX 目标只接受可信 `/opt/sightindex` 代码树，主要路径由私有环
 
 ```bash
 bash deploy.sh --models-only --target containers \
-  --env-file /data/sightindex-bj-test/.env \
+  --env-file /data/sightindex-example/.env \
   --stacks 'base reid' \
   --model-manifest /bundle/models.lock.json \
   --check
@@ -161,7 +161,7 @@ bash deploy.sh --models-only --target containers \
 
 ```bash
 bash deploy.sh --models-only --target containers \
-  --env-file /data/sightindex-bj-test/.env \
+  --env-file /data/sightindex-example/.env \
   --stacks 'base reid' \
   --model-manifest /bundle/models.lock.json \
   --model-source /bundle \
@@ -172,7 +172,7 @@ bash deploy.sh --models-only --target containers \
 
 ```bash
 bash deploy.sh --models-only --target containers \
-  --env-file /data/sightindex-bj-test/.env \
+  --env-file /data/sightindex-example/.env \
   --stacks 'base reid' \
   --model-manifest /bundle/models.lock.json \
   --download-models \
@@ -191,7 +191,7 @@ bash deploy.sh --models-only --target containers \
 
 ```bash
 bash deploy.sh --models-only --target containers \
-  --env-file /data/sightindex-bj-test/.env \
+  --env-file /data/sightindex-example/.env \
   --stacks 'base reid' \
   --model-manifest /bundle/models.lock.json \
   --diagnose-models
@@ -203,7 +203,7 @@ bash deploy.sh --models-only --target containers \
 
 ```bash
 bash deploy.sh --models-only --target containers \
-  --env-file /data/sightindex-bj-test/.env \
+  --env-file /data/sightindex-example/.env \
   --stacks 'base reid' \
   --model-manifest /bundle/models.lock.json \
   --recover-models --confirm-no-active-preparation
@@ -221,8 +221,8 @@ bash deploy.sh --models-only --target containers \
 
 ```bash
 bash deploy.sh --target containers \
-  --root /data/sightindex-bj-test \
-  --env-file /data/sightindex-bj-test/.env \
+  --root /data/sightindex-example \
+  --env-file /data/sightindex-example/.env \
   --stacks 'base reid' \
   --prepare-models \
   --model-manifest /bundle/models.lock.json \

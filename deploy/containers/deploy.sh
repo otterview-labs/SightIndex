@@ -5,7 +5,7 @@ umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE="$(cd "$SCRIPT_DIR/../.." && pwd)"
-ROOT="${SIGHTINDEX_ROOT:-/data/sightindex-bj-test}"
+ROOT="${SIGHTINDEX_ROOT:-/data/sightindex-example}"
 ENV_FILE=""
 RELEASE=""
 STACKS="base"
@@ -28,12 +28,12 @@ PYTHON="${SIGHTINDEX_DEPLOY_PYTHON:-python3}"
 usage() {
   cat <<'EOF'
 Usage: bash deploy.sh [--target containers] [options]
-  --root DIR          Deployment root (default /data/sightindex-bj-test)
+  --root DIR          Deployment root (default /data/sightindex-example)
   --source DIR        Reviewed source checkout (default this script's checkout)
   --env-file FILE     Private configuration (default ROOT/.env)
   --release NAME      Unique release name (default timestamp + Git revision)
   --stacks "base [reid] [embedding] [semantic]"
-  --project-name NAME  Independent Compose project (default sightindex-bj-test)
+  --project-name NAME  Independent Compose project (default sightindex-example)
   --check             Read-only config/model/tool preflight; creates nothing
   --no-build          Use the existing local SIGHTINDEX_IMAGE (still verify it)
   --allow-dirty       Explicitly permit uncommitted code; label it dirty
@@ -131,7 +131,7 @@ if [ -e "$ROOT/project-name" ] || [ -L "$ROOT/project-name" ]; then
   accepted_project="$(<"$ROOT/project-name")"
   [[ "$accepted_project" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]] || fail "invalid accepted project name"
 fi
-PROJECT_NAME="${PROJECT_NAME:-${configured_project:-${accepted_project:-sightindex-bj-test}}}"
+PROJECT_NAME="${PROJECT_NAME:-${configured_project:-${accepted_project:-sightindex-example}}}"
 [[ "$PROJECT_NAME" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]] || fail "invalid Compose project name"
 [ -z "$configured_project" ] || [ "$PROJECT_NAME" = "$configured_project" ] || fail "project name differs from private configuration"
 [ -z "$accepted_project" ] || [ "$PROJECT_NAME" = "$accepted_project" ] || fail "deployment root belongs to a different project"
@@ -342,7 +342,7 @@ manifest = {"source_revision": sys.argv[2], "files_sha256": files}
 PY
 install -m 0755 "$RELEASE_DIR/deploy/containers/manage.sh" "$ROOT/manage.sh"
 IMAGE_TAG="sightindex:$RELEASE"
-if [ "$PROJECT_NAME" != sightindex-bj-test ]; then
+if [ "$PROJECT_NAME" != sightindex-example ]; then
   IMAGE_TAG="$PROJECT_NAME:$RELEASE"
 fi
 if [ "$DO_BUILD" = 1 ]; then

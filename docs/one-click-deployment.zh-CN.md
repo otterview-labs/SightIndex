@@ -1,7 +1,7 @@
 # 一键部署与验收
 
 新安装的统一入口是仓库根目录的 `deploy.sh`。2026-10-07 已对现有 5090 实例完成保留
-`/home/SightIndex` 的独立原地发布与上线验收，见下方「5090 原地发布结果」。这次没有
+`/path/to/SightIndex` 的独立原地发布与上线验收，见下方「5090 原地发布结果」。这次没有
 执行 `/opt/sightindex` 新安装器，也没有实机演练全部容器部署组合；正式采用新安装流程
 仍需审核提交并在目标环境验收。软件上线通过不等于真实人员准确率通过。
 
@@ -17,7 +17,7 @@
 | RTX 5090 systemd | `sudo bash deploy.sh --target rtx5090` | Linux x86_64、真实 5090、可信干净源码位于 `/opt/sightindex`、Python 3.11+、Node 22.18+；保留现有账号/权限规则 |
 
 容器方案不会调用 systemd 安装脚本，也不修改宿主机 Python/Node、驱动或其他业务容器。
-默认 Compose 项目名和数据根仍为 `sightindex-bj-test` 与 `/data/sightindex-bj-test`。
+默认 Compose 项目名和数据根仍为 `sightindex-example` 与 `/data/sightindex-example`。
 仅修改 `--root` **不等于**创建独立的第二实例；不要同时用不同根目录管理同名 Compose 项目。
 新实例须显式提供 `--project-name sightindex-evaluation`，并在其私密 `.env` 配置相同的
 `COMPOSE_PROJECT_NAME`、独立端口、`MEDIA_DIR` 和 `CACHE_DIR`。验收后的根目录保存
@@ -38,11 +38,11 @@ Compose 仍遵循 shell 环境插值；执行前清除与私密配置冲突的 `
 模型准备已接入同一入口。提供完整、已审查的模型锁文件后，可先独立导入或核验：
 
 ```bash
-bash deploy.sh --models-only --env-file /data/sightindex-bj-test/.env \
+bash deploy.sh --models-only --env-file /data/sightindex-example/.env \
   --stacks "base reid" --model-manifest /bundle/models.lock.json \
   --model-source /bundle/assets --acknowledge-model-terms
 
-bash deploy.sh --models-only --env-file /data/sightindex-bj-test/.env \
+bash deploy.sh --models-only --env-file /data/sightindex-example/.env \
   --stacks "base reid" --model-manifest /bundle/models.lock.json --check
 ```
 
@@ -86,11 +86,11 @@ VLM 只支持配置现有 `openai_compatible` 远程服务。本入口不新建 
 从已审查的 Git checkout 执行，以下配置与路径均是示例，不包含真实凭据：
 
 ```bash
-bash deploy.sh --root /data/sightindex-bj-test \
-  --env-file /data/sightindex-bj-test/.env --stacks "base reid" --check
+bash deploy.sh --root /data/sightindex-example \
+  --env-file /data/sightindex-example/.env --stacks "base reid" --check
 
-bash deploy.sh --root /data/sightindex-bj-test \
-  --env-file /data/sightindex-bj-test/.env --stacks "base reid"
+bash deploy.sh --root /data/sightindex-example \
+  --env-file /data/sightindex-example/.env --stacks "base reid"
 
 # 在 /opt/sightindex 的 RTX 主机执行：
 bash deploy.sh --target rtx5090 --check
@@ -114,9 +114,9 @@ sudo bash deploy.sh --target rtx5090
 容器验收入口也可以手动运行：
 
 ```bash
-bash /data/sightindex-bj-test/manage.sh config base reid
-bash /data/sightindex-bj-test/manage.sh verify base reid --model-smoke
-bash /data/sightindex-bj-test/manage.sh logs api
+bash /data/sightindex-example/manage.sh config base reid
+bash /data/sightindex-example/manage.sh verify base reid --model-smoke
+bash /data/sightindex-example/manage.sh logs api
 ```
 
 验收检查所选项目内 API 及所选模型服务的实际镜像 ID，而不只看 `/health`；然后带认证核对业务 API、
@@ -149,7 +149,7 @@ OpenAPI 回放合同、数据库新增字段，检查已选择的 ReID/人脸/Mi
 - 代码快照、Docker 构建上下文和 RTX 代码同步均排除模型恢复隔离目录；同步不删除
   目标机器原有隔离证据，也不会传输开发机的模型锁和 partial 缓存。
 
-本次只读实机检查发现旧 5090 实例由 `/home/SightIndex` 的 systemd 服务运行，使用本地
+本次只读实机检查发现旧 5090 实例由 `/path/to/SightIndex` 的 systemd 服务运行，使用本地
 SQLite、已加载的 SapiensID/InsightFace 和已有 Milvus 索引；没有新部署入口和回放字段。
 该布局不满足新的 `/opt/sightindex` 安装器约束，不能把新版安装器直接当作旧目录更新器。
 
@@ -166,7 +166,7 @@ RTX 新安装的依赖清单已显式包含 `httpx`，用于必选的隔离上�
 extras 或偶然的间接依赖。旧实例原地更新仍应先核对现有 venv，不用为此升级整个 GPU
 环境。现成的隔离上传 smoke 使用新建测试库，不能替代旧业务库副本的迁移验收。
 
-### `/home/SightIndex` 旧实例的独立发布工具
+### `/path/to/SightIndex` 旧实例的独立发布工具
 
 旧目录更新不调用新的 `/opt` 安装器。`deploy/rtx5090/legacy_bundle.py` 从明确允许的
 应用源码、前端生产构建和部署资料生成私密代码包，记录实际文件 SHA-256 清单和
@@ -250,7 +250,7 @@ pending 为 0；当前加载模型为 `sapiensid_wb12m`、4096 维、`squarepad-
 ## 5090 初次原地发布结果（历史验收记录）
 
 2026-10-07（Asia/Shanghai）已更新现有 5090 实例，局域网入口为
-`http://<5090-LAN-IP>:18030/reid`。应用继续位于 `/home/SightIndex`，沿用
+`http://<host>:<port>/reid`。应用继续位于 `/path/to/SightIndex`，沿用
 原有 systemd、venv、私密配置、模型与 Milvus。只有 API 在短维护窗口停止并重新启动，
 ReID 保持原进程，人体和人脸权重没有更新。Qwen embedding 服务保持未启用，已配置的
 API 标签后台保持原状；没有额外发起历史回填或索引重建。
@@ -262,7 +262,7 @@ API 标签后台保持原状；没有额外发起历史回填或索引重建。
 
 ### 备份与旧库验收
 
-服务器私密备份目录采用 `/home/SightIndex/backups/update-YYYYMMDD.XXXXXX`，权限 `0700`。
+服务器私密备份目录采用 `/path/to/SightIndex/backups/update-YYYYMMDD.XXXXXX`，权限 `0700`。
 其中保存原配置、服务配置、旧代码以及停写后的最终一致 SQLite 备份；业务数据库和
 媒体没有下载到开发机。初次副本与停写后的最终副本都在服务器本地通过兼容迁移和
 合成视频验收，生产数据库没有被测试副本或备份覆盖。

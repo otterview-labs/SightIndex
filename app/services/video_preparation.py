@@ -363,12 +363,17 @@ def prepare_uploaded_video(path: Path, url: str, settings: Settings) -> Prepared
                 "18",
                 "-pix_fmt",
                 "yuv420p",
+                "-color_range",
+                "tv",
                 "-threads",
                 str(settings.video_preparation_threads),
                 "-fps_mode",
                 "passthrough",
                 "-vf",
-                "setpts=PTS-STARTPTS,pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                # MJPEG from a camera can be full-range. Convert its levels before marking
+                # the H.264 output limited-range so FFprobe and browser decoders agree.
+                "setpts=PTS-STARTPTS,scale=out_range=tv,format=yuv420p,"
+                "pad=ceil(iw/2)*2:ceil(ih/2)*2",
             ]
             if settings.video_preparation_include_audio and info.has_audio:
                 arguments.extend(

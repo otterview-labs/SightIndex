@@ -97,9 +97,8 @@ class ObservationIndexService:
         row.camera_id = camera_id
         row.camera_name = stream.name if stream else (str(camera_id) if camera_id else None)
         row.location_id = location_id
-        row.location_name = (
-            (stream.location_name if stream and stream.location_name else None)
-            or (str(location_id) if location_id else None)
+        row.location_name = (stream.location_name if stream and stream.location_name else None) or (
+            str(location_id) if location_id else None
         )
         row.captured_at = captured_at
         row.image_url = image.thumbnail_url or image.image_url if image else None
@@ -165,8 +164,7 @@ class ObservationIndexService:
             stmt = stmt.where(or_(*predicates))
         rows = list(self.db.scalars(stmt.limit(max(top_k * 5, top_k))))
         hits = [
-            ObservationSearchHit(row=row, score=self._score_row(row, query_text))
-            for row in rows
+            ObservationSearchHit(row=row, score=self._score_row(row, query_text)) for row in rows
         ]
         hits = [hit for hit in hits if hit.score > 0 or not predicates]
         hits.sort(
@@ -196,11 +194,13 @@ class ObservationIndexService:
         limit: int = 100,
         offset: int = 0,
         query: str | None = None,
+        crop_id: uuid.UUID | None = None,
         filters: SearchFilters | None = None,
         only_named: bool = False,
         only_face_vector: bool = False,
         only_vl_vector: bool = False,
         only_labeled: bool = False,
+        group_by_track: bool = False,
     ) -> tuple[list[PersonObservationIndex], int]:
         from app.services.search import StructuredSearchService
 
@@ -208,6 +208,8 @@ class ObservationIndexService:
         conditions = structured.parse_query(query or "")
         filters = filters or SearchFilters()
         stmt = select(PersonObservationIndex)
+        if crop_id is not None:
+            stmt = stmt.where(PersonObservationIndex.crop_id == crop_id)
         stmt = self._apply_filters(stmt, filters)
         stmt = self._apply_list_filters(
             stmt,
@@ -217,6 +219,35 @@ class ObservationIndexService:
             only_vl_vector=only_vl_vector,
             only_labeled=only_labeled,
         )
+        if group_by_track and not conditions:
+            from app.models.media import SingleCameraTrack, TrackMember
+
+            # Rank only rows surviving the user's filters, keeping legacy crops as singles.
+            ranked = (
+                stmt.outerjoin(TrackMember, TrackMember.crop_id == PersonObservationIndex.crop_id)
+                .outerjoin(SingleCameraTrack, SingleCameraTrack.id == TrackMember.track_id)
+                .with_only_columns(
+                    PersonObservationIndex.id.label("observation_id"),
+                    func.row_number()
+                    .over(
+                        partition_by=func.coalesce(TrackMember.track_id, PersonObservationIndex.id),
+                        order_by=(
+                            (
+                                PersonObservationIndex.crop_id == SingleCameraTrack.best_crop_id
+                            ).desc(),
+                            PersonObservationIndex.captured_at.desc(),
+                            PersonObservationIndex.id.desc(),
+                        ),
+                    )
+                    .label("position"),
+                )
+                .subquery()
+            )
+            stmt = stmt.where(
+                PersonObservationIndex.id.in_(
+                    select(ranked.c.observation_id).where(ranked.c.position == 1)
+                )
+            )
         if conditions:
             stmt = structured.prefilter_candidates(stmt, PersonObservationIndex, conditions)
             rows = []
@@ -226,19 +257,39 @@ class ObservationIndexService:
                 PersonObservationIndex.created_at.desc(),
                 PersonObservationIndex.id.desc(),
             ).execution_options(yield_per=200)
+            groups_seen: set = set()
+            track_by_crop = {}
+            if group_by_track:
+                from app.models.media import TrackMember
+
+                track_by_crop = dict(
+                    self.db.execute(
+                        select(TrackMember.crop_id, TrackMember.track_id).where(
+                            TrackMember.crop_id.in_(
+                                stmt.with_only_columns(PersonObservationIndex.crop_id)
+                            )
+                        )
+                    ).all()
+                )
             for row in self.db.scalars(ordered):
                 if not all(
                     structured._condition_matches(row.attributes or {}, row.bbox or {}, condition)
                     for condition in conditions
                 ):
                     continue
+                group = track_by_crop.get(row.crop_id, row.crop_id)
+                if group in groups_seen:
+                    continue
+                groups_seen.add(group)
                 if offset <= total < offset + limit:
                     rows.append(row)
                 total += 1
-            return rows, total
-        total = self.db.scalar(
-            select(func.count()).select_from(stmt.order_by(None).subquery())
-        ) or 0
+            from app.services.tracks import TrackService
+
+            return TrackService(self.db).decorate(rows), total
+        total = (
+            self.db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+        )
         rows = list(
             self.db.scalars(
                 stmt.order_by(
@@ -249,7 +300,9 @@ class ObservationIndexService:
                 .limit(limit)
             )
         )
-        return rows, total
+        from app.services.tracks import TrackService
+
+        return TrackService(self.db).decorate(rows), total
 
     def _query_predicates(self, query: str) -> list[Any]:
         if not query:
@@ -293,9 +346,7 @@ class ObservationIndexService:
         return score
 
     def _apply_filters(self, stmt: Any, filters: SearchFilters) -> Any:
-        filters = database_search_filters(
-            filters, self.settings, self.db.get_bind().dialect.name
-        )
+        filters = database_search_filters(filters, self.settings, self.db.get_bind().dialect.name)
         if filters.person_id:
             stmt = stmt.where(PersonObservationIndex.person_id == filters.person_id)
         if filters.camera_id:

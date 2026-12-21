@@ -22,12 +22,16 @@ from uuid import uuid4
 @dataclass
 class _Visit:
     sampling_token: str
+    track_id: str
     center: tuple[float, float]
     started_at: float
     last_seen: float
     samples_saved: int
     best_quality: float | None
     last_sampled_at: float
+    bbox: tuple[float, float, float, float] | None = None
+    static: bool = False
+    velocity: tuple[float, float] = (0.0, 0.0)
 
 
 class AppearanceTracker:
@@ -47,6 +51,7 @@ class AppearanceTracker:
         max_samples_per_visit: int = 1,
         min_sample_interval_seconds: float = 2.0,
         quality_improvement_ratio: float = 0.15,
+        use_box_assignment: bool = False,
     ) -> None:
         """Configure positional visit tracking and optional quality-based resampling.
 
@@ -90,8 +95,10 @@ class AppearanceTracker:
         self.max_samples_per_visit: int = max_samples_per_visit
         self.min_sample_interval_seconds: float = min_sample_interval_seconds
         self.quality_improvement_ratio: float = quality_improvement_ratio
+        self.use_box_assignment = use_box_assignment
         self._visits: list[_Visit] = []
         self._retained_tokens: dict[int, str] = {}
+        self._observed_tracks: dict[int, str] = {}
 
     @property
     def samples_saved(self) -> tuple[int, ...]:
@@ -108,14 +115,16 @@ class AppearanceTracker:
         centers: list[tuple[float, float]],
         now: float,
         qualities: list[float | None] | None = None,
+        *,
+        boxes: list[tuple[float, float, float, float]] | None = None,
     ) -> list[int]:
         """Select detections that should be retained for their positional visit.
 
         Centres are normalised to the frame, so the same threshold holds at any resolution.
         New visits are always selected. Existing visits are selected only when bounded
         quality-based resampling is enabled and a measured quality improves sufficiently over
-        the best retained sample. Missing, negative, and non-finite qualities are neutral. Zero
-        is a measured low-quality baseline that a later positive-quality sample may improve.
+        the best retained sample. Missing, negative, and non-finite readings cannot spend a
+        sample slot. After an unmeasured first frame, a positive reading can establish a baseline.
 
         Args:
             centers: Normalised ``(x, y)`` centres in detection order.
@@ -132,31 +141,51 @@ class AppearanceTracker:
         if qualities is not None and len(qualities) != len(centers):
             raise ValueError("qualities must contain one value for each center")
 
+        if boxes is not None and len(boxes) != len(centers):
+            raise ValueError("boxes must contain one rectangle for each center")
         self._expire(now)
+        assignments = self._assign_boxes(boxes, now) if boxes is not None else None
         matched: set[int] = set()
         selected: list[int] = []
         retained_tokens: dict[int, str] = {}
+        observed_tracks: dict[int, str] = {}
         for index, center in enumerate(centers):
             quality = self._measured_quality(None if qualities is None else qualities[index])
-            visit = self._match(center, matched)
+            tracked_box = boxes[index] if boxes is not None else None
+            visit = self._match(center, matched) if assignments is None else assignments.get(index)
             if visit is None:
                 self._visits.append(
                     _Visit(
                         sampling_token=uuid4().hex,
+                        track_id=str(uuid4()),
                         center=center,
                         started_at=now,
                         last_seen=now,
                         samples_saved=1,
                         best_quality=quality,
                         last_sampled_at=now,
+                        bbox=tracked_box,
                     )
                 )
                 matched.add(len(self._visits) - 1)
                 selected.append(index)
                 retained_tokens[index] = self._visits[-1].sampling_token
+                observed_tracks[index] = self._visits[-1].track_id
                 continue
+            observed_tracks[index] = visit.track_id
             position = self._visits.index(visit)
             matched.add(position)
+            if visit.bbox is not None and tracked_box is not None:
+                visit.static = self._box_overlap(visit.bbox, tracked_box) >= 0.9
+                elapsed = now - visit.last_seen
+                if elapsed > 0:
+                    visit.velocity = (
+                        ((tracked_box[0] + tracked_box[2]) - (visit.bbox[0] + visit.bbox[2]))
+                        / (2 * elapsed),
+                        ((tracked_box[1] + tracked_box[3]) - (visit.bbox[1] + visit.bbox[3]))
+                        / (2 * elapsed),
+                    )
+            visit.bbox = tracked_box
             visit.center = center
             visit.last_seen = now
             if self._should_resample(visit, quality, now):
@@ -165,8 +194,13 @@ class AppearanceTracker:
                 visit.last_sampled_at = now
                 selected.append(index)
                 retained_tokens[index] = visit.sampling_token
+        self._observed_tracks = observed_tracks
         self._retained_tokens = retained_tokens
         return selected
+
+    def observed_tracks(self) -> dict[int, str]:
+        """Stable appearance IDs for every detection, independent of sample budgets."""
+        return dict(self._observed_tracks)
 
     def retained_tokens(self) -> dict[int, str]:
         """Return detection-index-to-budget-token mappings from the last selection.
@@ -234,6 +268,7 @@ class AppearanceTracker:
 
         self._visits = [self._copy_visit(visit) for visit in snapshot]
         self._retained_tokens = {}
+        self._observed_tracks = {}
 
     def _expire(self, now: float) -> None:
         # A visit ends when the body stops appearing. The max also ends one that never does:
@@ -242,9 +277,46 @@ class AppearanceTracker:
         self._visits = [
             visit
             for visit in self._visits
-            if now - visit.last_seen <= self.idle_seconds
+            if now - visit.last_seen <= self._expiry(visit)
             and now - visit.started_at <= self.max_seconds
         ]
+
+    def _expiry(self, visit: _Visit) -> float:
+        if not self.use_box_assignment:
+            return self.idle_seconds
+        return max(12.5, self.idle_seconds) if visit.static else max(1.5, self.idle_seconds)
+
+    @staticmethod
+    def _box_overlap(left, right) -> float:
+        x = max(0.0, min(left[2], right[2]) - max(left[0], right[0]))
+        y = max(0.0, min(left[3], right[3]) - max(left[1], right[1]))
+        a = (left[2] - left[0]) * (left[3] - left[1])
+        b = (right[2] - right[0]) * (right[3] - right[1])
+        union = a + b - x * y
+        return x * y / union if union > 0 else 0.0
+
+    def _assign_boxes(self, boxes, now: float) -> dict[int, _Visit]:
+        import numpy as np
+        from scipy.optimize import linear_sum_assignment
+
+        cost = np.full((len(self._visits), len(boxes)), 100.0)
+        for i, visit in enumerate(self._visits):
+            if visit.bbox is None:
+                continue
+            elapsed = max(0.0, now - visit.last_seen)
+            dx, dy = (speed * elapsed for speed in visit.velocity)
+            predicted = (
+                visit.bbox[0] + dx,
+                visit.bbox[1] + dy,
+                visit.bbox[2] + dx,
+                visit.bbox[3] + dy,
+            )
+            for j, box in enumerate(boxes):
+                overlap = self._box_overlap(predicted, box)
+                if overlap >= 0.4:
+                    cost[i, j] = 1.0 - overlap
+        rows, cols = linear_sum_assignment(cost)
+        return {j: self._visits[i] for i, j in zip(rows, cols, strict=True) if cost[i, j] < 100}
 
     def _match(self, center: tuple[float, float], matched: set[int]) -> _Visit | None:
         """Return the nearest unmatched positional visit within the configured radius."""
@@ -273,10 +345,12 @@ class AppearanceTracker:
         if (
             visit.samples_saved >= self.max_samples_per_visit
             or quality is None
-            or visit.best_quality is None
-            or quality <= visit.best_quality
             or now - visit.last_sampled_at < self.min_sample_interval_seconds
         ):
+            return False
+        if visit.best_quality is None:
+            return quality > 0.0
+        if quality <= visit.best_quality:
             return False
         required_quality = visit.best_quality * (1.0 + self.quality_improvement_ratio)
         return quality > required_quality or math.isclose(
@@ -303,10 +377,14 @@ class AppearanceTracker:
 
         return _Visit(
             sampling_token=visit.sampling_token,
+            track_id=visit.track_id,
             center=visit.center,
             started_at=visit.started_at,
             last_seen=visit.last_seen,
             samples_saved=visit.samples_saved,
             best_quality=visit.best_quality,
             last_sampled_at=visit.last_sampled_at,
+            bbox=visit.bbox,
+            static=visit.static,
+            velocity=visit.velocity,
         )

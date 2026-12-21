@@ -39,7 +39,7 @@ Deliverables:
 - OpenAI-compatible VLM caption indexing for deployments that expose chat/completions but not
   embeddings.
 - `/api/search/person-crops` uses dense retrieval plus SQL filters.
-- `/api/search/by-image` embeds an existing query image/crop and searches person crops.
+- `/api/search/by-image` is reserved for image queries and currently returns an empty result; face search and ReID use separate endpoints.
 - Face crops and enrolled face vectors use separate Milvus collections and can degrade to SQL when
   the vector service is unavailable.
 

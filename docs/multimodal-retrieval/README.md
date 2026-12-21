@@ -12,7 +12,7 @@
 | 视频上传和抽帧 | `app/api/media.py`、`app/services/video_processing.py` | 已实现，同步处理 |
 | 图片/人员裁剪向量 | `app/services/embeddings.py`、`app/services/vector_index.py` | 已实现，可用 CLIP/Qwen3-VL/Milvus |
 | 文本检索 | `app/api/search.py`、`app/services/search.py` | 已实现图片、人员裁剪检索 |
-| 以图搜图 | `POST /api/search/by-image` | 已实现，查询对象是已入库图片 |
+| 以图搜图 | `POST /api/search/by-image` | 当前为占位接口，返回空结果；人脸搜索和 ReID 使用各自的接口 |
 | 人脸库和按姓名查找 | `app/api/face.py`、`app/services/faces.py`、`app/services/search.py` | 已实现基础链路 |
 | 视频检索结果聚合 | `POST /api/search/videos` | 当前为空实现，需要补齐 |
 

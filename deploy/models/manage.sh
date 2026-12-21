@@ -2,7 +2,7 @@
 # Model-only adapter for the same profile and configuration used by deployment.
 set -euo pipefail
 SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-ROOT="${SIGHTINDEX_ROOT:-/data/sightindex-bj-test}"
+ROOT="${SIGHTINDEX_ROOT:-/data/sightindex-example}"
 TARGET=containers
 ENV_FILE=""
 STACKS=""

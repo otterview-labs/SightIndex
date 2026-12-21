@@ -17,6 +17,7 @@ from app.services.faces import (
     face_extraction_errors,
     face_runtime_status,
 )
+from app.services.reid_timings import measure_stage
 
 logger = logging.getLogger(__name__)
 
@@ -327,6 +328,7 @@ def _face_evidence(item: ReidMatchItem) -> float:
     return reliability * max(-1.0, min(1.0, (item.face_similarity - 0.375) / 0.075))
 
 
+@measure_stage("fusion_rank")
 def fusion_rank(
     item: ReidMatchItem,
     appearance_score: float,

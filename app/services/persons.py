@@ -8,7 +8,7 @@ from time import monotonic
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.config.settings import Settings, get_settings
@@ -320,14 +320,22 @@ class PersonService:
         image_ids = {event.image_id for event in events if event.image_id and include_face}
         crop_ids = (set(event_crop_ids) if include_face else set()) | vector_crop_ids
         image_ids.update(event.image_id for event in vector_events.values() if event.image_id)
-        images = {
-            image.id: image
-            for image in self.db.scalars(select(Image).where(Image.id.in_(image_ids)))
-        } if image_ids else {}
-        crops = {
-            crop.id: crop
-            for crop in self.db.scalars(select(PersonCrop).where(PersonCrop.id.in_(crop_ids)))
-        } if crop_ids else {}
+        images = (
+            {
+                image.id: image
+                for image in self.db.scalars(select(Image).where(Image.id.in_(image_ids)))
+            }
+            if image_ids
+            else {}
+        )
+        crops = (
+            {
+                crop.id: crop
+                for crop in self.db.scalars(select(PersonCrop).where(PersonCrop.id.in_(crop_ids)))
+            }
+            if crop_ids
+            else {}
+        )
         image_ids.update(crop.image_id for crop in crops.values() if crop.image_id)
         if image_ids:
             images.update(
@@ -396,6 +404,126 @@ class PersonService:
         points.sort(key=lambda item: item.recognized_at, reverse=True)
         return points[:limit], warnings
 
+    def _attendance_filters(self, start_time: datetime | None, end_time: datetime | None) -> list:
+        captured_at = PersonObservationIndex.captured_at
+        filters = [captured_at.is_not(None)]
+        if start_time is not None:
+            filters.append(captured_at >= self._database_time_boundary(start_time))
+        if end_time is not None:
+            filters.append(captured_at < self._database_time_boundary(end_time))
+        return filters
+
+    def attendance_summary(
+        self,
+        person: Person,
+        start_time: datetime | None,
+        end_time: datetime | None,
+        *,
+        latest_first: bool = False,
+        limit: int = 20,
+    ) -> tuple[
+        int, PersonTrajectoryPoint | None, PersonTrajectoryPoint | None, list[PersonTrajectoryPoint]
+    ]:
+        """Compute the count and both endpoints before limiting the displayed records."""
+        from app.models.media import SingleCameraTrack, TrackMember
+        from app.services.tracks import TrackService
+
+        row = PersonObservationIndex
+        first_time = func.coalesce(SingleCameraTrack.first_seen, row.captured_at)
+        last_time = func.coalesce(SingleCameraTrack.last_seen, row.captured_at)
+        appearance_id = func.coalesce(TrackMember.track_id, row.id)
+        stmt = (
+            select(row)
+            .outerjoin(TrackMember, TrackMember.crop_id == row.crop_id)
+            .outerjoin(SingleCameraTrack, SingleCameraTrack.id == TrackMember.track_id)
+            .where(row.person_id == person.id, first_time.is_not(None))
+        )
+        if start_time is not None:
+            stmt = stmt.where(first_time >= self._database_time_boundary(start_time))
+        if end_time is not None:
+            stmt = stmt.where(first_time < self._database_time_boundary(end_time))
+        count = (
+            self.db.scalar(
+                select(func.count()).select_from(
+                    stmt.with_only_columns(appearance_id).distinct().subquery()
+                )
+            )
+            or 0
+        )
+        if not count:
+            return 0, None, None, []
+        earliest = self.db.scalar(stmt.order_by(first_time, row.id).limit(1))
+        latest = self.db.scalar(stmt.order_by(last_time.desc(), row.id.desc()).limit(1))
+        # SQL windowing makes pagination count appearances rather than retained samples.
+        ranked = stmt.with_only_columns(
+            row.id.label("row_id"),
+            func.row_number()
+            .over(
+                partition_by=appearance_id,
+                order_by=(
+                    last_time.desc() if latest_first else first_time,
+                    row.id,
+                ),
+            )
+            .label("position"),
+        ).subquery()
+        displayed = list(
+            self.db.scalars(
+                stmt.where(row.id.in_(select(ranked.c.row_id).where(ranked.c.position == 1)))
+                .order_by(last_time.desc() if latest_first else first_time, row.id)
+                .limit(limit)
+            )
+        )
+        all_rows = {item.id: item for item in [*displayed, earliest, latest] if item is not None}
+        TrackService(self.db).decorate(list(all_rows.values()))
+        events = self._events_by_crop_id({item.crop_id for item in all_rows.values()})
+        points = {
+            item.id: self._observation_trajectory_point(
+                row=item, person=person, event=events.get(item.crop_id)
+            )
+            for item in all_rows.values()
+        }
+
+        def endpoint(item, latest=False):
+            if item is None:
+                return None
+            point = points[item.id]
+            value = getattr(item, "last_seen" if latest else "first_seen", None)
+            return point.model_copy(update={"recognized_at": value}) if value else point
+
+        return (
+            count,
+            endpoint(earliest),
+            endpoint(latest, True),
+            [endpoint(item, latest_first) for item in displayed],
+        )
+
+    def earliest_attendance_person_ids(
+        self, start_time: datetime | None, end_time: datetime | None, limit: int = 10
+    ) -> tuple[list[uuid.UUID], int]:
+        from app.models.media import SingleCameraTrack, TrackMember
+
+        row = PersonObservationIndex
+        first_time = func.coalesce(SingleCameraTrack.first_seen, row.captured_at)
+        appearance = func.coalesce(TrackMember.track_id, row.id)
+        count = func.count(func.distinct(appearance))
+        stmt = (
+            select(row.person_id, func.sum(count).over())
+            .select_from(row)
+            .outerjoin(TrackMember, TrackMember.crop_id == row.crop_id)
+            .outerjoin(SingleCameraTrack, SingleCameraTrack.id == TrackMember.track_id)
+            .join(Person, Person.id == row.person_id)
+            .where(first_time.is_not(None))
+        )
+        if start_time is not None:
+            stmt = stmt.where(first_time >= self._database_time_boundary(start_time))
+        if end_time is not None:
+            stmt = stmt.where(first_time < self._database_time_boundary(end_time))
+        rows = self.db.execute(
+            stmt.group_by(row.person_id).order_by(func.min(first_time), row.person_id).limit(limit)
+        ).all()
+        return [person_id for person_id, _ in rows], int(rows[0][1]) if rows else 0
+
     def _observation_trajectory_points(
         self,
         *,
@@ -446,6 +574,10 @@ class PersonService:
         event: RecognitionEvent | None = None,
     ) -> PersonTrajectoryPoint:
         return PersonTrajectoryPoint(
+            track_id=getattr(row, "track_id", None),
+            first_seen=getattr(row, "first_seen", None),
+            last_seen=getattr(row, "last_seen", None),
+            time_basis=getattr(row, "time_basis", "unknown"),
             event_id=event.id if event else None,
             image_id=row.image_id,
             crop_id=row.crop_id,
@@ -497,8 +629,7 @@ class PersonService:
             match_source="face_vector" if vector_score is not None else "face",
             result_type=event.result_type,
             recognized_at=event.recognized_at,
-            image_url=images[event.image_id].thumbnail_url
-            or images[event.image_id].image_url
+            image_url=images[event.image_id].thumbnail_url or images[event.image_id].image_url
             if event.image_id in images
             else None,
             crop_url=crops[event.crop_id].crop_url if event.crop_id in crops else None,
@@ -525,8 +656,7 @@ class PersonService:
                 if event is not None
                 else counting_event.counted_at
                 if counting_event is not None
-                else crop.captured_at
-                or crop.created_at
+                else crop.captured_at or crop.created_at
             )
         camera_id = (
             crop.camera_id
@@ -622,9 +752,7 @@ class PersonService:
         # Per-vote filtering happened inside the search; the zero-filled aggregation can still
         # land below the bar, and a one-off hit diluted by missing votes must not surface.
         threshold = max(self.settings.reid_min_score, min_score or 0.0)
-        matches = {
-            crop_id: score for crop_id, score in aggregated.items() if score >= threshold
-        }
+        matches = {crop_id: score for crop_id, score in aggregated.items() if score >= threshold}
         if pending_count:
             gallery_warnings.append(
                 f"ReID 索引仍有至少 {pending_count} 个 crop 未完成，当前结果可能不完整"
@@ -838,13 +966,9 @@ class PersonService:
             .limit(limit)
         )
         if start_time:
-            stmt = stmt.where(
-                PersonCrop.captured_at >= self._database_time_boundary(start_time)
-            )
+            stmt = stmt.where(PersonCrop.captured_at >= self._database_time_boundary(start_time))
         if end_time:
-            stmt = stmt.where(
-                PersonCrop.captured_at <= self._database_time_boundary(end_time)
-            )
+            stmt = stmt.where(PersonCrop.captured_at <= self._database_time_boundary(end_time))
 
         candidates = list(self.db.execute(stmt))
         existing_events = self._latest_recognition_events_for_crop_ids(

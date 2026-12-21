@@ -23,6 +23,10 @@ class RecognitionEventRead(ORMModel):
 
 
 class PersonTrajectoryPoint(BaseModel):
+    track_id: uuid.UUID | None = None
+    first_seen: datetime | None = None
+    last_seen: datetime | None = None
+    time_basis: str = "unknown"
     event_id: uuid.UUID | None = None
     counting_event_id: uuid.UUID | None = None
     image_id: uuid.UUID | None

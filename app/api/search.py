@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from app.api.deps import AppSettings, DBSession
 from app.schemas.common import SearchFilters
@@ -50,9 +50,10 @@ def search_images(
     db: DBSession,
     settings: AppSettings,
 ) -> SearchResponse:
-    payload.target = "image"
     try:
-        return VisualSearchService(db, settings).search(payload)
+        return SemanticSearchService(db, settings).search_images(payload)
+    except SemanticSearchUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -101,6 +102,7 @@ def list_observations(
     offset: Annotated[int, Query(ge=0)] = 0,
     query: str | None = None,
     person_id: uuid.UUID | None = None,
+    crop_id: uuid.UUID | None = None,
     camera_id: uuid.UUID | None = None,
     location_id: uuid.UUID | None = None,
     start_time: datetime | None = None,
@@ -109,6 +111,7 @@ def list_observations(
     only_face_vector: bool = False,
     only_vl_vector: bool = False,
     only_labeled: bool = False,
+    group_by_track: bool = False,
 ) -> ObservationIndexResponse:
     filters = SearchFilters(
         person_id=person_id,
@@ -122,11 +125,13 @@ def list_observations(
             limit=limit,
             offset=offset,
             query=query,
+            crop_id=crop_id,
             filters=filters,
             only_named=only_named,
             only_face_vector=only_face_vector,
             only_vl_vector=only_vl_vector,
             only_labeled=only_labeled,
+            group_by_track=group_by_track,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -146,7 +151,49 @@ def search_videos() -> SearchResponse:
 @router.post("/by-image", response_model=SearchResponse)
 def search_by_image(
     payload: ImageSearchRequest,
+    response: Response,
     db: DBSession,
     settings: AppSettings,
 ) -> SearchResponse:
-    return VisualSearchService(db, settings).search_by_image(payload)
+    from app.services.t04_retrieval import model_directory, pilot_directory
+
+    root = pilot_directory()
+    available = bool(root and (model_directory(root) / "clip-fx16.pt").is_file())
+    response.headers["X-Search-Available"] = str(available).lower()
+    if not available:
+        response.headers["X-Search-Notice"] = "mobileclip_not_configured"
+        return SearchResponse(items=[])
+    try:
+        return VisualSearchService(db, settings).search_by_image(payload)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(503, "MobileCLIP 图片检索暂不可用") from exc
+
+
+@router.get("/tracks/{track_id}/members", response_model=ObservationIndexResponse)
+def track_members(
+    track_id: uuid.UUID,
+    db: DBSession,
+    settings: AppSettings,
+) -> ObservationIndexResponse:
+    from app.models.media import SingleCameraTrack
+    from app.services.tracks import TrackService
+
+    if db.get(SingleCameraTrack, track_id) is None:
+        raise HTTPException(status_code=404, detail="Track not found")
+    crops = TrackService(db).members(track_id)
+    rows_by_id = ObservationIndexService(db, settings).rows_by_crop_ids(
+        [crop.id for crop in crops], SearchFilters()
+    )
+    rows = TrackService(db).decorate(
+        [rows_by_id[crop.id] for crop in crops if crop.id in rows_by_id]
+    )
+    return ObservationIndexResponse(
+        items=[ObservationIndexItem.model_validate(row, from_attributes=True) for row in rows],
+        total=len(rows),
+        limit=100,
+        offset=0,
+    )

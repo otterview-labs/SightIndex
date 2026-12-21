@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { RouterLink, useRoute } from "vue-router";
 
 import { face as faceApi, persons as personsApi } from "@/api/client";
 import type {
@@ -27,7 +27,7 @@ const VERDICT_LABELS: Record<string, string> = {
 };
 
 const MODE_TEXT: Record<string, string> = {
-  all: "观察表人脸",
+  all: "此人的观察表人脸",
   face: "人脸",
   vector: "外观向量",
   reid: "ReID 疑似出现点",
@@ -339,6 +339,7 @@ onMounted(async () => {
       <div class="section-head">
         <div>
           <h2 id="faceTitle">人脸库</h2>
+          <RouterLink :to="{ name: 'observations' }">全部观察记录</RouterLink>
         </div>
       </div>
 
@@ -515,11 +516,15 @@ onMounted(async () => {
       </div>
 
       <div class="list-head">
-        <span>人员轨迹</span>
+        <span>{{ activePerson ? `${activePerson.name} · 人员轨迹` : "人员轨迹" }}</span>
         <div class="trajectory-controls">
+          <RouterLink
+            v-if="activePersonId"
+            :to="{ name: 'observations', query: { person_id: activePersonId, from: 'faces' } }"
+          >查看此人观察记录</RouterLink>
           <select v-model="trajectoryMode" aria-label="轨迹模式">
             <option value="face">人脸轨迹</option>
-            <option value="all">大表人脸</option>
+            <option value="all">此人的观察表人脸</option>
             <option value="reid">ReID 疑似出现点（逐 crop）</option>
             <option value="vector">外观向量轨迹（非身份）</option>
           </select>

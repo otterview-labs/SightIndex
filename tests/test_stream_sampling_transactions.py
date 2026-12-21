@@ -31,6 +31,7 @@ def _run_scenario(
     successful_indices: dict[int, set[int]] | None = None,
     counting_line: bool = False,
     interval: float = 2.0,
+    labels: list[list[str]] | None = None,
 ) -> types.SimpleNamespace:
     """Replace capture/inference only; retain the actual loop, tracker, crossing and SQL flow."""
 
@@ -127,6 +128,7 @@ def _run_scenario(
                 Detection(
                     bbox={"x": x * 1000 - 40, "y": y * 1000 - 80, "width": 80, "height": 160},
                     confidence=0.95,
+                    label=labels[read_count[0] - 1][index] if labels is not None else "person",
                     source_index=index,
                 )
                 for index, (x, y) in enumerate(centers[read_count[0] - 1])
@@ -135,7 +137,7 @@ def _run_scenario(
         def quality_filter_detections(
             self, detections: list[Detection], _width: int, _height: int
         ) -> list[Detection]:
-            return detections
+            return [detection for detection in detections if detection.label == "person"]
 
         def process_image(self, image: Any, detections: list[Detection]) -> list[PersonCrop]:
             frame_index = read_count[0] - 1
@@ -147,7 +149,7 @@ def _run_scenario(
             )
             crops = []
             for detection in detections:
-                if detection.source_index not in successful:
+                if detection.label != "person" or detection.source_index not in successful:
                     continue
                 crop = PersonCrop(
                     image_id=image.id,
@@ -315,3 +317,38 @@ def test_empty_detection_frame_runs_crossing_expiry_before_new_person_arrives(
     assert result.calls == []
     assert result.crops == []
     assert result.events == [], "an expired track must not create a crossing for a later person"
+
+
+@pytest.mark.parametrize("counting_line", [False, True])
+def test_vehicle_only_frames_reach_processor_without_person_tracks_or_counts(
+    monkeypatch,
+    tmp_path,
+    counting_line,
+):
+    result = _run_scenario(
+        monkeypatch,
+        tmp_path,
+        centers=[[(0.5, 0.4)], [(0.5, 0.6)]],
+        times=[0, 2],
+        labels=[["car"], ["car"]],
+        counting_line=counting_line,
+    )
+    assert len(result.calls) == 2
+    assert all([d.label for d in detections] == ["car"] for _, detections in result.calls)
+    assert result.crops == [] and result.events == []
+    assert result.trackers[0].samples_saved == ()
+
+
+def test_two_crossing_people_keep_crop_associations_when_one_crop_fails(monkeypatch, tmp_path):
+    result = _run_scenario(
+        monkeypatch,
+        tmp_path,
+        centers=[[(0.3, 0.4), (0.7, 0.4)], [(0.3, 0.6), (0.7, 0.6)]],
+        times=[0, 2],
+        successful_indices={1: {1}},
+        counting_line=True,
+    )
+    assert len(result.crops) == 1 and result.crops[0]["source_detection_index"] == 1
+    assert sorted(str(crop_id) for crop_id, _ in result.events) == sorted(
+        [str(None), str(result.crop_ids[0])]
+    )

@@ -18,6 +18,7 @@ from app.api.upload_limits import UploadSizeLimitMiddleware
 from app.config.settings import Settings, get_settings
 from app.db.session import SessionLocal, init_db
 from app.models.media import VideoStream
+from app.services.reid_timings import ReidTimingMiddleware
 from app.services.storage import InvalidUploadError, StorageService
 from app.services.stream_runtime import stream_runtime
 from app.services.vector_index_queue import attribute_queue, vector_index_queue
@@ -58,6 +59,7 @@ def create_app() -> FastAPI:
     StorageService(settings).ensure_dirs()
     app = FastAPI(title=settings.app_name, lifespan=lifespan)
     app.add_middleware(UploadSizeLimitMiddleware, settings=settings)
+    app.add_middleware(ReidTimingMiddleware)
 
     @app.exception_handler(InvalidUploadError)
     async def invalid_upload(_: Request, exc: InvalidUploadError) -> JSONResponse:

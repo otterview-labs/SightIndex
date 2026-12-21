@@ -130,18 +130,10 @@ class MediaService:
             return
 
     def _enqueue_image_job_in_session(self, image: Image) -> bool:
-        if not (
-            self.settings.vector_index_on_ingest
-            and self.settings.vector_index_on_ingest_background
-        ):
-            return False
         from app.services.vector_index_queue import vector_index_queue
 
-        return vector_index_queue.enqueue_in_session(
-            self.db,
-            "image",
-            image.id,
-            self.settings,
+        return vector_index_queue.enqueue_many_in_session(
+            self.db, [("image", image.id), ("mobileclip_image", image.id)], self.settings,
         )
 
     def list_streams(self, limit: int = 50) -> list[VideoStream]:

@@ -6,7 +6,7 @@ import threading
 import types
 import uuid
 from base64 import b64encode
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -40,6 +40,38 @@ def test_health(monkeypatch, tmp_path):
         response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_media_preview_is_small_cached_and_keeps_original(monkeypatch, tmp_path):
+    from PIL import Image
+
+    main = load_app(monkeypatch, tmp_path, "media-preview")
+    original = tmp_path / "data" / "frames" / "wide.jpg"
+    original.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (2560, 1440), (80, 120, 140)).save(original, quality=92)
+    with TestClient(main.create_app()) as client:
+        path = "/data/frames/wide.jpg"
+        full = client.get(path)
+        preview = client.get(path, params={"preview": "640"})
+        assert preview.status_code == 200
+        assert preview.headers["cache-control"].startswith("private")
+        assert preview.headers["x-content-type-options"] == "nosniff"
+        assert preview.headers["etag"] != full.headers["etag"]
+        assert len(preview.content) < len(full.content)
+        assert Image.open(BytesIO(preview.content)).size == (640, 360)
+        assert Image.open(BytesIO(full.content)).size == (2560, 1440)
+        cached = client.get(
+            path, params={"preview": "640"}, headers={"If-None-Match": preview.headers["etag"]}
+        )
+        assert cached.status_code == 304
+        assert client.get(path, params={"preview": "9999"}).status_code == 400
+        assert client.get("/data/frames/missing.jpg?preview=640").status_code == 404
+        Image.new("RGB", (1280, 720), (110, 130, 150)).save(original, quality=92)
+        replaced = client.get(
+            path, params={"preview": "640"}, headers={"If-None-Match": preview.headers["etag"]}
+        )
+        assert replaced.status_code == 200
+        assert replaced.headers["etag"] != preview.headers["etag"]
 
 
 def test_spa_serves_index_for_client_routes(monkeypatch, tmp_path):
@@ -295,6 +327,14 @@ def test_vector_index_on_ingest_uses_background_queue(monkeypatch, tmp_path):
             assert target == "image"
             enqueued.append(image_id)
             return True
+
+        def enqueue_many_in_session(self, db, requests, settings):
+            enabled = [
+                (target, key) for target, key in requests if self.target_enabled(target, settings)
+            ]
+            for target, key in enabled:
+                self.enqueue_in_session(db, target, key, settings)
+            return bool(enabled)
 
         def wake(self, settings=None):
             return None
@@ -910,7 +950,7 @@ def test_chat_reports_person_today_work_time_from_face_library(monkeypatch, tmp_
     main = load_app(monkeypatch, tmp_path, "test-chat-person-work-time")
     from app.db.session import SessionLocal
     from app.models.events import RecognitionEvent
-    from app.models.media import Image, PersonCrop
+    from app.models.media import Image, PersonCrop, PersonObservationIndex
     from app.models.persons import Person
     from app.services.observation_index import ObservationIndexService
 
@@ -989,10 +1029,27 @@ def test_chat_reports_person_today_work_time_from_face_library(monkeypatch, tmp_
             db.commit()
             ObservationIndexService(db, main.get_settings()).upsert_crop(first_crop)
             ObservationIndexService(db, main.get_settings()).upsert_crop(later_crop)
+            day_start = first_time.replace(hour=0, minute=0, second=0)
+            extra_times = [later_time - timedelta(seconds=i) for i in range(1, 205)]
+            extra_times.extend([day_start - timedelta(seconds=1), day_start + timedelta(days=1)])
+            for captured_at in extra_times:
+                crop_id = uuid.uuid4()
+                db.add(PersonCrop(
+                    id=crop_id, image_id=image.id, crop_url="/data/crops/extra.jpg",
+                    bbox={"label": "person"}, person_id=person.id, captured_at=captured_at,
+                ))
+                db.add(PersonObservationIndex(
+                    crop_id=crop_id, image_id=image.id, person_id=person.id,
+                    captured_at=captured_at,
+                ))
             db.commit()
 
         response = client.post("/api/chat", json={"message": "张三今天几点上班？"})
+        earliest = client.post("/api/chat", json={"message": "今天谁最早上班？"})
 
+    assert earliest.status_code == 200
+    assert earliest.json()["data"]["appearance_count"] == 206
+    assert "08:43:12" in earliest.json()["answer"]
     assert response.status_code == 200
     payload = response.json()
     assert payload["tool_name"] == "person_attendance"
@@ -1008,7 +1065,9 @@ def test_chat_reports_person_today_work_time_from_face_library(monkeypatch, tmp_
         "tags"
     ]
     assert payload["data"]["source"] == "face"
-    assert payload["data"]["appearance_count"] == 2
+    assert payload["data"]["appearance_count"] == 206
+    assert len(payload["data"]["items"]) == 20
+    assert payload["data"]["last_appearance"]["crop_url"] == "/data/crops/work-later.jpg"
     assert payload["data"]["first_appearance"]["crop_url"] == "/data/crops/work-first.jpg"
     assert payload["data"]["first_appearance"]["location"]["location_id"] == str(location_id)
     assert payload["data"]["first_appearance"]["location"]["camera_id"] == str(camera_id)
@@ -1042,7 +1101,7 @@ def test_chat_attendance_does_not_run_vector_fallback_by_default(monkeypatch, tm
     payload = response.json()
     assert payload["tool_name"] == "person_attendance"
     assert payload["tool_params"]["mode"] == "face"
-    assert payload["answer"] == "没有查到 张三（张三 / E001 / active） 今天的到岗或出现记录。"
+    assert payload["answer"] == "没有查到 张三（张三 / E001 / active） 今天的摄像头识别记录。"
 
 
 def test_chat_named_attendance_reports_missing_person_before_visual_fallback(
@@ -1058,7 +1117,60 @@ def test_chat_named_attendance_reports_missing_person_before_visual_fallback(
     assert response.status_code == 200
     payload = response.json()
     assert payload["tool_name"] == "person_attendance"
-    assert payload["answer"] == "没有匹配到人员。"
+    assert payload["answer"] == "当前人员库里没有找到匹配的人员。"
+
+
+def test_chat_resolves_full_roster_and_requires_selection_for_same_name(monkeypatch, tmp_path):
+    main = load_app(monkeypatch, tmp_path, "test-chat-attendance-person-choice")
+    from app.db.session import SessionLocal
+    from app.models.persons import Person
+
+    with TestClient(main.create_app()) as client:
+        client.get("/health")
+        with SessionLocal() as db:
+            older = Person(
+                name="陈浩", employee_no="E001", department="研发部",
+                created_at=datetime(2020, 1, 1),
+            )
+            other = Person(name="陈浩", employee_no="E002", department="运维部")
+            shorter = Person(name="陈", employee_no="E003")
+            db.add_all([older, other, shorter])
+            db.add_all(Person(name=f"测试人员{i}") for i in range(201))
+            db.commit()
+            old_id, other_id, short_id = map(str, (older.id, other.id, shorter.id))
+
+        question = {"message": "陈浩今天几点上班？"}
+        response = client.post("/api/chat", json=question).json()
+        assert {item["id"] for item in response["data"]["person_choices"]} == {old_id, other_id}
+        assert "selected_appearance" not in response["data"]
+
+        rejected = client.post(
+            "/api/chat", json={**question, "context": {"selected_person_id": short_id}}
+        ).json()
+        assert "person_choices" in rejected["data"]
+
+        chosen = client.post(
+            "/api/chat", json={**question, "context": {"selected_person_id": old_id}}
+        ).json()
+        assert chosen["data"]["person"]["id"] == old_id
+        assert chosen["data"]["appearance_count"] == 0
+
+        by_employee_no = client.post(
+            "/api/chat", json={"message": "陈浩 E001 今天几点上班？"}
+        ).json()
+        assert by_employee_no["data"]["person"]["id"] == old_id
+
+        department = client.post("/api/chat", json={"message": "陈浩  E001 是哪个部门？"}).json()
+        assert department["tool_name"] == "person_profile"
+        assert department["answer"] == "陈浩 · 部门：研发部"
+
+        conflict = client.post(
+            "/api/chat", json={"message": "陈浩 E003 今天几点上班？"}
+        ).json()
+        assert conflict["answer"] == "姓名和工号指向不同人员，请确认你要查询的人。"
+        assert {item["id"] for item in conflict["data"]["person_choices"]} == {
+            old_id, other_id, short_id,
+        }
 
 
 def test_chat_visual_count_routes_to_strict_structured_search(monkeypatch, tmp_path):
@@ -1607,6 +1719,16 @@ def test_observation_index_searches_by_person_name_and_returns_labels(monkeypatc
             json={"query": "黑衣背包的人", "top_k": 5, "filters": {}},
         )
         observation_response = client.get("/api/search/observations?query=张三&limit=10")
+        exact_response = client.get("/api/search/observations", params={"crop_id": str(crop_id)})
+        mismatched = client.get(
+            "/api/search/observations", params={"crop_id": str(uuid.uuid4())}
+        )
+
+    assert exact_response.status_code == 200
+    assert exact_response.json()["total"] == 1
+    assert exact_response.json()["items"][0]["crop_id"] == str(crop_id)
+    assert mismatched.status_code == 200
+    assert mismatched.json()["total"] == 0
 
     assert name_response.status_code == 200
     name_payload = name_response.json()
