@@ -54,3 +54,8 @@ data/reports/
 /reid-feedback*.csv
 /docs/overall-effect-assessment-20260908.md
 /docs/overall-effect-assessment-20260908.docx
+
+# Local customer deliverables are kept outside the public release.
+docs/*.docx
+docs/FocusAI与SightIndex功能改造清单.md
+scripts/create_customer_change_doc.py
