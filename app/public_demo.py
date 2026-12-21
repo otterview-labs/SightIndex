@@ -12,7 +12,7 @@ from app.config.settings import Settings
 
 UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 READ_PATHS = re.compile(
-    rf"^(?:/health|/|/search|/observations|/api/(?:streams|images|person-crops|persons"
+    rf"^(?:/health|/|/monitor|/faces|/reid|/chat-ui|/search|/observations|/api/(?:streams|images|person-crops|persons"
     rf"|media/counts|search/observations|search/semantic/status)"
     rf"|/api/(?:images|person-crops)/{UUID})$"
 )

@@ -13,16 +13,16 @@ export const SECTIONS = [
 
 const routes: RouteRecordRaw[] = [
   { path: "/", name: "home", component: () => import("@/views/HomeView.vue") },
-  { path: "/monitor", name: "monitor", component: () => import("@/views/MonitorView.vue") },
+  { path: "/monitor", name: "monitor", component: PUBLIC_DEMO ? () => import("@/views/SampleView.vue") : () => import("@/views/MonitorView.vue") },
   { path: "/search", name: "search", component: () => import("@/views/SearchView.vue") },
   {
     path: "/observations",
     name: "observations",
     component: () => import("@/views/ObservationsView.vue"),
   },
-  { path: "/faces", name: "faces", component: () => import("@/views/FacesView.vue") },
-  { path: "/reid", name: "reid", component: () => import("@/views/ReidView.vue") },
-  { path: "/chat-ui", name: "chat", component: () => import("@/views/ChatView.vue") },
+  { path: "/faces", name: "faces", component: PUBLIC_DEMO ? () => import("@/views/SampleView.vue") : () => import("@/views/FacesView.vue") },
+  { path: "/reid", name: "reid", component: PUBLIC_DEMO ? () => import("@/views/SampleView.vue") : () => import("@/views/ReidView.vue") },
+  { path: "/chat-ui", name: "chat", component: PUBLIC_DEMO ? () => import("@/views/SampleView.vue") : () => import("@/views/ChatView.vue") },
   { path: "/chat", redirect: "/chat-ui" },
   { path: "/:pathMatch(.*)*", redirect: "/" },
 ];
@@ -31,10 +31,6 @@ export const router = createRouter({
   history: createWebHistory(),
   routes,
   scrollBehavior: () => ({ top: 0 }),
-});
-
-router.beforeEach((to) => {
-  if (PUBLIC_DEMO && !["search", "observations"].includes(String(to.name))) return "/search";
 });
 
 router.afterEach((to) => {

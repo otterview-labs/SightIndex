@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PUBLIC_DEMO } from "@/demo";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 
@@ -553,11 +554,12 @@ onMounted(() => {
           <button
             class="button ghost"
             type="button"
+            v-if="!PUBLIC_DEMO"
             :disabled="loading || diagnosing || !items.length"
             @click="diagnosePage"
           >{{ diagnosing ? "诊断中…" : "诊断本页人脸" }}</button>
         </div>
-        <details class="observation-maintenance">
+        <details v-if="!PUBLIC_DEMO" class="observation-maintenance">
           <summary>人员入库与索引维护</summary>
           <div class="observation-actions">
             <label class="observation-person-select">
@@ -708,11 +710,11 @@ onMounted(() => {
                   <button type="button" v-if="item.crop_id" class="mini-link" @click="openReview(item,'reid',$event)">用这张找人</button>
                   <button type="button" v-if="item.camera_id && item.captured_at" class="mini-link" @click="openReview(item,'nearby',$event)">前后画面</button>
                   <VideoPlaybackButton
-                    v-if="item.crop_id || item.image_id"
+                    v-if="!PUBLIC_DEMO && (item.crop_id || item.image_id)"
                     :crop-id="item.crop_id || undefined"
                     :image-id="item.crop_id ? undefined : item.image_id || undefined"
                   />
-                  <details v-if="item.crop_id" class="observation-row-more">
+                  <details v-if="!PUBLIC_DEMO && item.crop_id" class="observation-row-more">
                     <summary>标记与入库</summary>
                     <div>
                       <button

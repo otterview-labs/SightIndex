@@ -4,6 +4,7 @@ import type { ObservationIndexItem } from "@/api/types";
 import { search } from "@/api/client";
 import { fmtTime } from "@/utils/format";
 import { previewUrl } from "@/utils/media";
+import { PUBLIC_DEMO } from "@/demo";
 import ReidView from "@/views/ReidView.vue";
 const props = defineProps<{ row: ObservationIndexItem; samples: ObservationIndexItem[]; initial: "reid"|"nearby" }>();
 const emit = defineEmits<{ close: [] }>();
@@ -58,7 +59,10 @@ function cancel(e: Event) {
   </div>
   <nav class="drawer-tabs" aria-label="复核内容"><button type="button" :aria-pressed="tab==='reid'" @click="tab='reid'">用这张找人</button>
     <button type="button" :aria-pressed="tab==='nearby'" :disabled="!eligible" @click="tab='nearby'">同机位前后画面</button></nav>
-  <div class="drawer-body"><ReidView v-if="tab==='reid'" embedded :crop-id="row.crop_id" :observation="row" :samples="samples" />
+  <div class="drawer-body"><div v-if="PUBLIC_DEMO && tab==='reid'" style="padding:18px">
+    <p>模拟对照 · 左侧为所选抓拍，右侧为另一位人物</p>
+    <img v-for="src in [row.crop_url, row.crop_url?.includes('crop-1') ? '/data/crops/crop-2.png' : '/data/crops/crop-1.png']" :key="String(src)" :src="src || undefined" alt="人物裁剪" style="width:48%;max-height:55vh;object-fit:contain">
+  </div><ReidView v-else-if="tab==='reid'" embedded :crop-id="row.crop_id" :observation="row" :samples="samples" />
     <section v-else class="nearby"><h3>同机位前后各 5 分钟</h3>
       <p v-if="state==='loading'" role="status">正在读取抓拍…</p>
       <p v-else-if="state==='error'" role="alert">抓拍加载失败。<button @click="attempt++">重试</button></p>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PUBLIC_DEMO } from "@/demo";
 import { computed, onMounted, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import ConsoleIcon from "@/components/ConsoleIcon.vue";
@@ -16,9 +17,9 @@ const sources = ref<VideoStream[] | null>(null);
 const counts = ref<MediaCounts | null>(null);
 const failedImages = ref(new Set<string>());
 const status = ref<"loading" | "ready" | "error">("loading");
-const examples = ["红衣戴帽的人","戴眼镜的人","黑衣背包的人"];
+const examples = PUBLIC_DEMO ? ["深色","浅色上衣"] : ["红衣戴帽的人","戴眼镜的人","黑衣背包的人"];
 const metrics = computed(() => [
-  {label:"视频源",value:sources.value?.length,icon:"monitor",path:"/monitor"},
+  {label:"视频源",value:PUBLIC_DEMO ? 1 : sources.value?.length,icon:"monitor",path:"/monitor"},
   {label:"观察记录",value:total.value,icon:"observations",path:"/observations"},
   {label:"有人画面",value:counts.value?.image_with_crops_count,icon:"photo",path:"/monitor"},
   {label:"人物裁剪",value:counts.value?.person_crop_count,icon:"reid",path:"/search"},
@@ -48,7 +49,7 @@ onMounted(() => {
       <h2 id="home-search-title"><ConsoleIcon name="spark" />一句话搜图</h2>
       <form @submit.prevent="find(query)"><label><ConsoleIcon name="search" /><input v-model="query" type="search" aria-label="一句话搜图" placeholder="例如：找穿深色上衣、背着包的人" required /></label>
         <button type="submit" class="button primary">搜索 <ConsoleIcon name="arrow" /></button></form>
-      <div class="home-examples"><span>试试</span><button v-for="item in examples" :key="item" type="button" @click="find(item)">{{ item }}</button><RouterLink :to="{name:'chat'}">按姓名问图 <span aria-hidden="true">→</span></RouterLink></div>
+      <div class="home-examples"><span>试试</span><button v-for="item in examples" :key="item" type="button" @click="find(item)">{{ item }}</button><RouterLink :to="{name:'chat'}">{{ PUBLIC_DEMO ? "体验问图" : "按姓名问图" }} <span aria-hidden="true">→</span></RouterLink></div>
     </section>
     <section aria-label="数据概览" class="home-metrics">
       <RouterLink v-for="m in metrics" :key="m.label" :to="m.path">
@@ -66,7 +67,8 @@ onMounted(() => {
         </RouterLink></div>
       </section>
       <section class="home-card home-sources"><header><h2>视频源</h2><RouterLink :to="{name:'monitor'}">查看监控 <ConsoleIcon name="chevron" /></RouterLink></header>
-        <p v-if="!sources?.length" class="home-message">{{ sources ? '暂无视频源' : '暂无视频源状态' }}</p>
+        <RouterLink v-if="PUBLIC_DEMO" to="/monitor" class="home-source">Big Buck Bunny · HLS 测试流 ▶</RouterLink>
+        <p v-else-if="!sources?.length" class="home-message">{{ sources ? '暂无视频源' : '暂无视频源状态' }}</p>
         <div v-for="cam in sources?.slice(0,6)" :key="cam.id" class="home-source">
           <span class="source-icon"><ConsoleIcon name="monitor"/></span><div><strong>{{ cam.name }}</strong><small>{{ cam.location_name || '位置未登记' }}</small></div>
           <span class="source-state" :class="{healthy:cam.capture_health==='healthy'}">{{ cam.capture_health==='healthy' ? '采集中' : cam.status==='stopped' ? '已停止' : cam.capture_health==='stalled' ? '采集中断' : '待确认' }}</span>

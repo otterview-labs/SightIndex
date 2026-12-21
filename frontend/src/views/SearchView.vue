@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PUBLIC_DEMO } from "@/demo";
 import { isAttendanceQuery } from "@/utils/searchIntent";
 import { computed, onMounted, ref, watch } from "vue";
 
@@ -24,7 +25,7 @@ const searchTab = ref<"text" | "image" | "vehicle">("text");
 const expandedPrompts = ref(false);
 const compactGrid = ref(false);
 const filterTray = ref<HTMLDetailsElement>();
-const QUERY_CHIPS = [
+const QUERY_CHIPS = PUBLIC_DEMO ? [{query:"深色",label:"深色"},{query:"浅色上衣",label:"浅色上衣"}] : [
   { query: "红衣戴帽的人", label: "红衣戴帽" },
   { query: "戴眼镜的人", label: "戴眼镜" },
   { query: "背包的人", label: "背包" },
@@ -309,7 +310,7 @@ onMounted(async () => {
       <form class="sentinel-search-form" @submit.prevent="searchTab==='text' && runSearch(query)">
         <section class="retrieval-controls" aria-label="检索设置">
           <nav class="retrieval-tabs" aria-label="检索方式">
-            <button v-for="tab in searchTabs" :key="tab.key" type="button" :aria-pressed="searchTab === tab.key" @click="searchTab = tab.key">
+            <button v-for="tab in (PUBLIC_DEMO ? searchTabs.slice(0,1) : searchTabs)" :key="tab.key" type="button" :aria-pressed="searchTab === tab.key" @click="searchTab = tab.key">
               <ConsoleIcon :name="tab.icon" />{{ tab.label }}
             </button>
           </nav>
@@ -318,14 +319,14 @@ onMounted(async () => {
               <label>
                 <ConsoleIcon name="search" />
                 <input data-search-field="query" v-model="query" name="query" aria-label="一句话搜图"
-                  placeholder="描述你想找的画面，例如：胸部 X 光片、背着包的人" required />
+                  :placeholder="PUBLIC_DEMO ? '输入深色，检索两张样例抓拍' : '描述你想找的画面，例如：胸部 X 光片、背着包的人'" required />
               </label>
               <button class="button primary" type="submit" :disabled="!ready || searching">{{ searching ? '检索中…' : '搜索' }}</button>
             </div>
             <div class="retrieval-prompts" aria-label="常用检索">
               <span>试试</span>
               <button v-for="chip in (expandedPrompts ? QUERY_CHIPS : QUERY_CHIPS.slice(0, 3))" :key="chip.query" type="button" @click="useChip(chip)">{{ chip.label }}</button>
-              <button class="more-prompts" type="button" :aria-expanded="expandedPrompts" @click="expandedPrompts = !expandedPrompts">{{ expandedPrompts ? '收起' : '更多' }}<ConsoleIcon name="chevron" /></button>
+              <button v-if="!PUBLIC_DEMO" class="more-prompts" type="button" :aria-expanded="expandedPrompts" @click="expandedPrompts = !expandedPrompts">{{ expandedPrompts ? '收起' : '更多' }}<ConsoleIcon name="chevron" /></button>
             </div>
           </div>
           <div class="retrieval-tools">
@@ -357,7 +358,7 @@ onMounted(async () => {
               结束时间
               <input v-model="endTime" name="end_time" data-search-field="end" type="datetime-local" step="any" />
             </label>
-            <div v-if="searchTab==='text'" class="attribute-panel">
+            <div v-if="searchTab==='text'" class="attribute-panel" v-show="!PUBLIC_DEMO">
               <div>
                 <strong>结构化解析</strong>
                 <span>{{ attributeStatus }}</span>

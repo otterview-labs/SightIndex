@@ -150,8 +150,9 @@ jobs:
           base = 'http://127.0.0.1:18081'
           with urlopen(base + '/health', timeout=10) as response:
               assert response.status == 200
-          with urlopen(base + '/search', timeout=10) as response:
-              assert b'<html' in response.read().lower()
+          for path in ('/', '/monitor', '/search', '/observations', '/faces', '/reid', '/chat-ui'):
+              with urlopen(base + path, timeout=10) as response:
+                  assert b'<html' in response.read().lower(), path
           request = Request(base + '/api/search/person-crops', data=json.dumps({'query': '深色'}).encode(),
                             headers={'Content-Type': 'application/json'})
           with urlopen(request, timeout=10) as response:
