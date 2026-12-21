@@ -2359,7 +2359,8 @@ def test_face_enrollment_uses_insightface_provider(monkeypatch, tmp_path):
         det_score = 0.98
 
     class FakeFaceAnalysis:
-        def __init__(self, name):
+        def __init__(self, name, root, providers):
+            assert root == str(model_root)
             self.name = name
 
         def prepare(self, ctx_id, det_size):

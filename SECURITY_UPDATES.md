@@ -13,9 +13,15 @@ resolution.
 | accelerate | 1.13.0 | 1.16.0 | Removes the vulnerable accelerate resolutions |
 | pymilvus | 3.0.0 | 3.0.5 | Drops the vulnerable transitive `orjson` lock entry |
 
-The published lockfile scan reports zero OSV findings across all 134 Python
-packages. `npm audit` reports zero frontend vulnerabilities. The repository CI
-workflow now runs both audits on every pull request and push to `main`.
+GitHub marked [alert 139](https://github.com/otterview-labs/SightIndex/security/dependabot/139)
+and the 30 filelock alerts (109–138, five moderate and 25 low) as fixed.
+The older accelerate alert (35) also closed. The lock contains 133 third-party
+packages and the local project. The December 21 scan found no known vulnerabilities
+in the 133 registry releases or the frontend dependency tree.
+
+On pull requests and pushes to `main`, CI checks `uv lock --check`, audits runtime
+requirements and every locked registry release with `pip-audit`, and runs
+`npm audit --audit-level=low` including development dependencies.
 
 ## 2026-10-19
 

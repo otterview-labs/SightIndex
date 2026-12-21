@@ -30,6 +30,18 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check pip-audit
           pip-audit -r requirements.txt --no-deps
+      - name: Audit every registry package in uv.lock including optional dependencies
+        run: |
+          python - <<'PY' > "$RUNNER_TEMP/locked.txt"
+          import tomllib
+          with open("uv.lock", "rb") as lock:
+              packages = tomllib.load(lock)["package"]
+          for package in packages:
+              if "registry" in package["source"]:
+                  print(f"{package['name']}=={package['version']}")
+          PY
+          test -s "$RUNNER_TEMP/locked.txt"
+          pip-audit --strict --disable-pip --no-deps -r "$RUNNER_TEMP/locked.txt"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -38,7 +50,7 @@ jobs:
       - name: Audit frontend dependencies
         run: |
           npm --prefix frontend ci
-          npm --prefix frontend audit --audit-level=high
+          npm --prefix frontend audit --audit-level=low
 
   cpu:
     name: CPU tests (Python ${{ matrix.python }})
@@ -63,6 +75,15 @@ jobs:
             requirements.test.txt
             constraints.security.txt
       - run: python -m pip install -r requirements.test.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build frontend for the source bundle integration test
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
       - name: Backend tests (model-only checks skip when runtimes are absent)
         run: python -m pytest -q -ra --junitxml=test-results.xml
       - uses: actions/upload-artifact@v4
@@ -70,21 +91,14 @@ jobs:
         with:
           name: tests-python-${{ matrix.python }}
           path: test-results.xml
-      - uses: actions/setup-node@v4
-        if: matrix.python == '3.12'
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Frontend tests, type check and build
+      - name: Frontend tests
         if: matrix.python == '3.12'
         run: |
-          npm --prefix frontend ci
           npm --prefix frontend run test:search
           npm --prefix frontend run test:observations
           npm --prefix frontend run test:reid
           npm --prefix frontend run test:api
-          npm --prefix frontend run build
+          npm --prefix frontend run test:playback
       - name: Check frontend API calls against this checkout
         if: matrix.python == '3.12'
         env:

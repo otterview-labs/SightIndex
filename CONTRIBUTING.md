@@ -11,16 +11,19 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.test.txt
 cp .env.example .env
 .venv/bin/python -m app.preflight
-.venv/bin/python -m pytest -q -ra
 npm --prefix frontend ci
+npm --prefix frontend run build
+.venv/bin/python -m pytest -q -ra
 npm --prefix frontend run test:search
 npm --prefix frontend run test:observations
 npm --prefix frontend run test:reid
 npm --prefix frontend run test:api
-npm --prefix frontend run build
+npm --prefix frontend run test:playback
+npm --prefix frontend audit --audit-level=low
 ```
 
-Use Python 3.11 or 3.12 and Node.js 22.18+. The CPU suite uses SQLite and test doubles for
+Use Python 3.11 or 3.12 and Node.js 22.18+. Build the frontend before pytest so the source
+bundle test can verify the compiled files. The CPU suite uses SQLite and test doubles for
 external services. The vendored ReID preprocessing tests skip without Torch; the real
 Ultralytics import check skips without that optional runtime. A green CPU job does not verify
 GPU inference, model quality or a live Milvus/embedding/ReID deployment.
@@ -33,6 +36,8 @@ required for the default HOG workflow. Optional model setup and licenses are des
 
 Repository checks run CPU tests on Python 3.11/3.12, frontend tests and a build, API call
 compatibility against the current checkout, and a sample-only demo container smoke check.
+The security job checks the uv lock, audits the runtime requirements and locked registry
+packages, and runs npm audit including development dependencies.
 Model installation and downloads must not occur while handling an API request. Add a regression
 at the affected boundary when changing behavior; use existing tests when they cover it.
 
@@ -45,10 +50,9 @@ OPENAPI_SRC=/tmp/sightindex-openapi.json npm --prefix frontend run gen:api
 npm --prefix frontend run typecheck
 ```
 
-`openapi-typescript` stays on 6.7.6 while its 7.x dependency chain requires an unpatched
-Minimatch version. The scoped override uses the patched Undici 6 fetch implementation.
-CI regenerates types from the current OpenAPI schema and type-checks the frontend; keep
-that check when changing the generator or its dependencies.
+Use the `openapi-typescript` version from the frontend lockfile. CI regenerates types from
+the current OpenAPI schema and type-checks the frontend. Keep that check when changing
+the generator or its dependencies.
 
 Keep frontend changes consistent with the existing console and check both desktop and mobile.
 Update the English and Chinese guides when changing installation, configuration or API behavior.
