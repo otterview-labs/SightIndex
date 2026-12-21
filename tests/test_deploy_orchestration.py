@@ -306,7 +306,7 @@ def test_independent_project_scopes_backup_start_verify_and_marker(deployment: D
     """A custom project never inspects the default project's volume or container."""
     deployment.env_file.write_text(
         deployment.env_file.read_text().replace(
-            "COMPOSE_PROJECT_NAME=sightindex-bj-test", "COMPOSE_PROJECT_NAME=sightindex-isolated"
+            "COMPOSE_PROJECT_NAME=sightindex-example", "COMPOSE_PROJECT_NAME=sightindex-isolated"
         )
     )
     deployment.previous_release()
@@ -324,13 +324,13 @@ def test_independent_project_scopes_backup_start_verify_and_marker(deployment: D
     assert all(args[1:3] == ["--project-name", "sightindex-isolated"] for args in selected)
     assert (deployment.root / "project-name").read_text().strip() == "sightindex-isolated"
     assert "SIGHTINDEX_IMAGE=sightindex-isolated:candidate" in deployment.env_file.read_text()
-    assert not any("sightindex-bj-test_postgres-data" in args for args in commands)
+    assert not any("sightindex-example_postgres-data" in args for args in commands)
 
 
 def test_custom_project_uses_only_its_own_unbacked_volume(deployment: Deployment) -> None:
     deployment.env_file.write_text(
         deployment.env_file.read_text().replace(
-            "COMPOSE_PROJECT_NAME=sightindex-bj-test", "COMPOSE_PROJECT_NAME=sightindex-isolated"
+            "COMPOSE_PROJECT_NAME=sightindex-example", "COMPOSE_PROJECT_NAME=sightindex-isolated"
         )
     )
     result = deployment.run(flags={"MOCK_VOLUME_EXISTS": "1"})
@@ -374,10 +374,10 @@ def test_cli_root_is_forwarded_to_manage_despite_ambient_root(deployment: Deploy
     assert result.returncode == 0, result.stdout + result.stderr
     assert (other / "project-name").read_text() == "another-project\n"
     assert not (other / "active-release").exists()
-    assert (deployment.root / "project-name").read_text().strip() == "sightindex-bj-test"
+    assert (deployment.root / "project-name").read_text().strip() == "sightindex-example"
     for command in _docker_commands(deployment):
         if command[:1] == ["compose"] and "--project-name" in command:
-            assert command[command.index("--project-name") + 1] == "sightindex-bj-test"
+            assert command[command.index("--project-name") + 1] == "sightindex-example"
 
 
 def test_snapshot_keeps_orm_code_without_admitting_runtime_models(deployment: Deployment) -> None:

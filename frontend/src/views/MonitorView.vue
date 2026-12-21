@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 
 import { images as imagesApi, streams as streamsApi, videos as videosApi } from "@/api/client";
-import type { VideoStream } from "@/api/types";
+import type { ImageRead, PersonCropRead, VideoStream } from "@/api/types";
 import CountingLineCanvas, {
   type LinePoint,
   lineToPoints,
@@ -11,8 +11,10 @@ import CountingLineCanvas, {
 import EmptyState from "@/components/EmptyState.vue";
 import FileField from "@/components/FileField.vue";
 import StreamItem from "@/components/StreamItem.vue";
+import VideoPlayerModal from "@/components/VideoPlayerModal.vue";
 import { useSummary } from "@/composables/useSummary";
 import { useToast } from "@/composables/useToast";
+import { useVideoPlayer } from "@/composables/useVideoPlayer";
 import { fmtClock, fmtTime, shortId } from "@/utils/format";
 
 const AUTO_REFRESH_MS = 5000;
@@ -42,6 +44,31 @@ const autoRefresh = ref(false);
 const processing = ref(false);
 const mediaView = ref<"crops" | "frames">("crops");
 
+const { activeVideo, openVideoAt, closeVideo } = useVideoPlayer();
+
+function reportLocateFailure(error: unknown) {
+  showError(error instanceof Error && error.message
+    ? new Error(`无法定位视频：${error.message}`)
+    : new Error("无法定位源视频"));
+}
+
+function locateVideoFromCrop(crop: PersonCropRead) {
+  if (!crop.image_id) return;
+  openVideoAt({
+    imageId: crop.image_id,
+    caption: `裁剪 ${shortId(crop.id)} · ${fmtTime(crop.captured_at || crop.created_at) || "时间未知"}`,
+  }).catch(reportLocateFailure);
+}
+
+function locateVideoFromImage(image: ImageRead) {
+  openVideoAt({
+    imageId: image.id,
+    videoUrl: image.video_url,
+    videoOffsetMs: image.video_offset_ms,
+    caption: `${image.thumbnail_url ? "识别框" : "原帧"} ${shortId(image.id)} · ${fmtTime(image.captured_at || image.created_at) || "时间未知"}`,
+  }).catch(reportLocateFailure);
+}
+
 const liveStreamId = ref<string>("");
 const livePlaying = ref(false);
 const liveSrc = ref("");
@@ -54,6 +81,17 @@ const livePoints = ref<LinePoint[]>([]);
 const selectedLiveStream = computed(() =>
   streams.value.find((stream) => stream.id === liveStreamId.value),
 );
+
+// Running first, stopped collapsed. The rail held 28 full-height rows, 26 of them stopped, so the
+// two live cameras were the hardest thing on the page to find.
+const streamGroups = computed(() => {
+  const running = streams.value.filter((stream) => stream.status === "running");
+  const stopped = streams.value.filter((stream) => stream.status !== "running");
+  return [
+    { key: "running", label: `运行中 · ${running.length} 个`, items: running },
+    { key: "stopped", label: `已停止 · ${stopped.length} 个`, items: stopped },
+  ].filter((group) => group.items.length);
+});
 
 const streamForm = ref({
   name: "",
@@ -534,21 +572,36 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="media-grid" :class="{ hidden: mediaView !== 'crops' }">
+      <div class="media-grid media-grid-crops" :class="{ hidden: mediaView !== 'crops' }">
         <EmptyState v-if="!crops.length" title="还没有人物裁剪" />
         <a
           v-for="crop in crops"
           :key="crop.id"
           class="media-item"
           :href="crop.crop_url"
+          :title="`裁剪 ${crop.id}${crop.image_id ? ` · 图片 ${crop.image_id}` : ''}`"
           target="_blank"
           rel="noreferrer"
         >
           <img :src="crop.crop_url" alt="裁剪" loading="lazy" />
+          <button
+            v-if="crop.image_id"
+            class="media-locate"
+            type="button"
+            title="在源视频中定位此画面"
+            @click.prevent.stop="locateVideoFromCrop(crop)"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="12" cy="12" r="7.5" />
+              <path d="M12 8.5v7M8.5 12h7" />
+            </svg>
+            定位视频
+          </button>
           <div class="media-meta">
-            <strong>裁剪 {{ shortId(crop.id) }}</strong>
-            <span>图片 {{ shortId(crop.image_id) }}</span>
-            <span>{{ fmtTime(crop.captured_at || crop.created_at) }}</span>
+            <!-- The capture time is what a reviewer scans for; the two ids are debugging aids and
+                 move to one muted line under it. -->
+            <strong>{{ fmtTime(crop.captured_at || crop.created_at) }}</strong>
+            <span class="media-ids">裁剪 {{ shortId(crop.id) }}</span>
           </div>
         </a>
         <button
@@ -562,7 +615,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div class="media-grid" :class="{ hidden: mediaView !== 'frames' }">
+      <div class="media-grid media-grid-frames" :class="{ hidden: mediaView !== 'frames' }">
         <EmptyState v-if="!images.length" title="还没有原帧" />
         <a
           v-for="image in images"
@@ -573,6 +626,16 @@ onBeforeUnmount(() => {
           rel="noreferrer"
         >
           <img :src="image.thumbnail_url || image.image_url" :alt="image.thumbnail_url ? '识别框' : '原帧'" loading="lazy" />
+          <!-- Stream frames have no source video file, so only upload frames get the button. -->
+          <button
+            v-if="image.source_type === 'video_frame'"
+            class="media-locate"
+            type="button"
+            title="在源视频中定位此画面"
+            @click.prevent.stop="locateVideoFromImage(image)"
+          >
+            ▶ 定位视频
+          </button>
           <div class="media-meta">
             <strong>{{ image.thumbnail_url ? "识别框" : "原帧" }} {{ shortId(image.id) }}</strong>
             <span>图片 {{ shortId(image.id) }}</span>
@@ -610,24 +673,31 @@ onBeforeUnmount(() => {
       </div>
       <div class="stream-list">
         <EmptyState v-if="!streams.length" title="还没有视频流" />
-        <StreamItem
-          v-for="stream in streams"
-          :key="stream.id"
-          :stream="stream"
-          :expanded="expandedIds.has(stream.id)"
-          :editing="editingStreamId === stream.id"
-          :frame="stream.last_frame_image_id ? streamFrames[stream.last_frame_image_id] : null"
-          :busy-action="busyActionFor(stream)"
-          :editor-hint="editingStreamId === stream.id ? editorHint : ''"
-          @toggle="toggleStream(stream)"
-          @start="streamAction(stream, 'start')"
-          @stop="streamAction(stream, 'stop')"
-          @remove="removeStream(stream)"
-          @edit-line="editLine(stream)"
-          @cancel-line="editingStreamId = null"
-          @save-line="(points) => saveLine(stream, points)"
-          @clear-line="clearLine(stream)"
-        />
+        <!-- Two running streams were buried under 26 stopped ones, each a full-height row. Group
+             them so the live sources stay at the top and the stopped ones collapse to one line. -->
+        <template v-for="group in streamGroups" :key="group.key">
+          <details class="stream-group" :open="group.key === 'running'">
+            <summary>{{ group.label }}</summary>
+            <StreamItem
+              v-for="stream in group.items"
+              :key="stream.id"
+              :stream="stream"
+              :expanded="expandedIds.has(stream.id)"
+              :editing="editingStreamId === stream.id"
+              :frame="stream.last_frame_image_id ? streamFrames[stream.last_frame_image_id] : null"
+              :busy-action="busyActionFor(stream)"
+              :editor-hint="editingStreamId === stream.id ? editorHint : ''"
+              @toggle="toggleStream(stream)"
+              @start="streamAction(stream, 'start')"
+              @stop="streamAction(stream, 'stop')"
+              @remove="removeStream(stream)"
+              @edit-line="editLine(stream)"
+              @cancel-line="editingStreamId = null"
+              @save-line="(points) => saveLine(stream, points)"
+              @clear-line="clearLine(stream)"
+            />
+          </details>
+        </template>
       </div>
 
       <details ref="configDetails" class="config-disclosure">
@@ -751,5 +821,7 @@ onBeforeUnmount(() => {
         </form>
       </details>
     </section>
+
+    <VideoPlayerModal v-if="activeVideo" :video="activeVideo" @close="closeVideo" />
   </main>
 </template>

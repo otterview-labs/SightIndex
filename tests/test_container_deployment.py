@@ -28,7 +28,7 @@ def test_container_defaults_are_isolated_and_authenticated() -> None:
     assert settings["STREAM_AUTOSTART_RUNNING"] == "false"
     assert settings["APP_BASIC_AUTH_PASSWORD"].startswith("${APP_BASIC_AUTH_PASSWORD:?")
     assert settings["MILVUS_HOST"] == "milvus"
-    assert settings["MILVUS_NAMESPACE_ID"] == "sightindex-bj-test"
+    assert settings["MILVUS_NAMESPACE_ID"] == "sightindex-example"
     assert settings["REID_ENABLED"] == "${REID_ENABLED:-false}"
     assert settings["VECTOR_INDEX_BACKGROUND_BATCH_SIZE"] == "1"
     assert settings["FACE_INSIGHTFACE_ALLOW_DOWNLOAD"] == "false"
@@ -112,7 +112,7 @@ def test_container_opt_in_settings_are_explicit_and_keep_vector_identity() -> No
         assert settings[key] == "${" + key + ":-" + default + "}"
     for key in ("REID_CROSS_CAMERA_CALIBRATION_COEF", "REID_CROSS_CAMERA_CALIBRATION_INTERCEPT"):
         assert settings[key] is None
-    assert settings["MILVUS_NAMESPACE_ID"] == "sightindex-bj-test"
+    assert settings["MILVUS_NAMESPACE_ID"] == "sightindex-example"
     assert settings["MILVUS_COLLECTION_PREFIX"] == "sightindex_bj_test"
     assert settings["REID_CHECKPOINT_REVISION"] == (
         "${REID_CHECKPOINT_REVISION:?set REID_CHECKPOINT_REVISION}"

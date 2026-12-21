@@ -75,7 +75,7 @@ while args and args[0] in ("--project-name", "--env-file", "-f", "--profile"):
     args = args[2:]
 if args == ["ls"]:
     if os.environ.get("FAKE_RUNNING_BASE"):
-        print("sightindex-bj-test running " + os.environ["FAKE_RUNNING_BASE"])
+        print("sightindex-example running " + os.environ["FAKE_RUNNING_BASE"])
 elif args == ["ps", "--quiet", "api"]:
     print(os.environ.get("FAKE_API_CONTAINERS", os.environ["FAKE_API_CONTAINER"]))
 elif args == ["ps", "--quiet", "reid"]:
@@ -150,7 +150,7 @@ def test_manage_logs_supports_api_service_shorthand_and_flag(deployment, argumen
     assert invocation == [
         "compose",
         "--project-name",
-        "sightindex-bj-test",
+        "sightindex-example",
         "--env-file",
         str(env_file),
         "-f",
@@ -208,7 +208,7 @@ def test_manage_cannot_retarget_accepted_root_or_configured_project(deployment):
 def test_manage_rejects_invalid_existing_project_marker(deployment, marker_value):
     run, release, _env_file = deployment
     (release.parents[1] / "project-name").write_text(marker_value)
-    result, calls = run("--project-name", "sightindex-bj-test", "up")
+    result, calls = run("--project-name", "sightindex-example", "up")
     assert result.returncode == 1
     assert calls == []
 

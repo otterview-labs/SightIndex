@@ -1,32 +1,46 @@
 # SightIndex
 
+[![Checks](https://github.com/otterview-labs/SightIndex/actions/workflows/checks.yml/badge.svg)](https://github.com/otterview-labs/SightIndex/actions/workflows/checks.yml)
+[Apache-2.0 core](LICENSE_SCOPE.md)
+
 [English](README.md) | [简体中文](README.zh-CN.md) | [First run](docs/first-run.md) | [Issues](https://github.com/otterview-labs/SightIndex/issues)
 
-[![License](https://img.shields.io/github/license/otterview-labs/SightIndex)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/otterview-labs/SightIndex?style=flat)](https://github.com/otterview-labs/SightIndex/stargazers)
-[![Issues](https://img.shields.io/github/issues/otterview-labs/SightIndex)](https://github.com/otterview-labs/SightIndex/issues)
+**Search images, video and camera footage in your own workspace.**
 
-![SightIndex console](docs/assets/sightindex-search-5090.png)
+SightIndex turns media into source frames and person crops that you can inspect in a Vue console
+or retrieve through an API. Start with a CPU-only local workflow; add embedding, VLM or ReID
+services when you need semantic search or cross-camera candidates.
 
-SightIndex is a self-hosted visual indexing and retrieval platform. It turns images, videos, and camera streams into searchable media records, person crops, and structured evidence, then exposes the results through a FastAPI API and Vue console.
+[Console tour](docs/showcase.md) · [Try the sample](docs/showcase.md#try-it-locally) ·
+[Quick start](#quick-start) · [Deployment](docs/deployment.md) · [Release process](docs/release-process.md)
 
-Start with one image, then add structured attributes, face embeddings, Milvus, and cross-camera ReID as your workflow grows. Each result keeps source evidence for review and follow-up.
+[![SightIndex console: strict-label search over actual HOG crops](docs/assets/console-search.png)](docs/showcase.md)
 
-### Why SightIndex
+*Actual console, public NASA sample, SQLite + OpenCV HOG. The query `深色` means “dark clothing”
+and matches existing CV-derived labels. No semantic, face or ReID service is running.
+[Sample credit and limitations](samples/README.md). UI shown in its current Chinese version.*
 
-- **Self-hosted**. Keep media, metadata, and models under your deployment controls with SQLite, PostgreSQL, or Milvus.
-- **Image to video**. Ingest images, videos, and RTSP/HTTP streams with source-aware playback for uploaded video.
-- **Identity candidates**. Add InsightFace face vectors and SapiensID person ReID when cross-camera candidate retrieval is needed.
-- **Explainable retrieval**. Keep structured attributes, visual semantics, and human feedback separate so false matches can be investigated.
-- **Built to extend**. FastAPI, Vue 3, and explicit deployment scripts make it practical to connect your own models and systems.
+The bundled sample runs locally without model downloads. It processes one credited public
+photograph through the real API, then lets you inspect the original photo and person crops.
+Uploads and semantic, face and ReID inference are disabled in the sample. See the [demo setup](deploy/demo/README.md).
 
-Use it to organize local media, inspect detected person crops, and retrieve candidate frames for
-human review. The default setup lets you try ingestion and the console. Semantic search and
-cross-camera candidate retrieval require additional model services and indexes.
+## Start here
 
-The repository is an experimental reference implementation. Face recognition and person
-re-identification process biometric data. Deploy them only with a lawful basis, appropriate
-consent, access controls, retention limits, and human review.
+| Explore the console | Run it locally | Integrate it |
+| --- | --- | --- |
+| [Console tour](docs/showcase.md) | [First run](docs/first-run.md) with the CPU sample | [API examples](#api-examples) and [deployment guide](docs/deployment.md) |
+
+## From media to review
+
+1. **Ingest** an image, a video file, or an RTSP/HTTP stream.
+2. **Inspect** source frames, detector crops and the attributes available for each crop.
+3. **Retrieve** by existing labels, or use separately configured semantic/ReID indexes for candidates.
+4. **Review** the original evidence. Video-derived records can open their source video at the
+   stored offset; a still-image upload has no video to play.
+
+SightIndex is an experimental reference implementation. Results require human review; similarity
+scores do not establish identity or a continuous path across cameras. For biometric features,
+use an appropriate lawful basis, consent, access controls and retention limits.
 
 ## What is included
 
@@ -48,7 +62,7 @@ of identity or a continuous path between cameras.
 | --- | --- |
 | Upload an image and inspect its record | Default SQLite configuration |
 | Process an image and inspect detected people | Default OpenCV HOG detector; results depend on the image |
-| Search by parsed attributes | Analyze crops with a configured VLM; the default setup has no parsed attributes |
+| Search by available labels | CV tone extraction needs local pose weights to produce basic appearance labels; richer attributes require a configured VLM |
 | Retrieve candidates from a text description | Configure semantic embeddings, Milvus and an indexed collection |
 | Compare people across cameras | Configure the optional ReID service and its index; verify candidates manually |
 
@@ -77,9 +91,10 @@ per deployment unless those responsibilities are moved to separate workers.
 
 Prerequisites:
 
-- Python 3.11 or newer.
+- Python 3.11 or 3.12. The optional InsightFace stack still requires NumPy 1.x.
 - Node.js 22.18 or newer for the locked frontend toolchain.
-- A C/C++ build toolchain for native Python dependencies.
+- The default CPU workflow uses prebuilt Python wheels on supported platforms. Optional
+  model runtimes may require a C/C++ toolchain and platform-specific instructions.
 
 Clone the public repository and create a local environment:
 
@@ -88,9 +103,21 @@ git clone https://github.com/otterview-labs/SightIndex.git
 cd SightIndex
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -r requirements.dev.txt
+.venv/bin/python -m pip install -r requirements.cpu.txt
 cp .env.example .env
+.venv/bin/python -m app.preflight
 ```
+
+The CPU entry point runs SQLite + OpenCV HOG without Torch, InsightFace or a Milvus client.
+HOG detects people; CV clothing labels additionally need the optional Ultralytics runtime and
+a local pose checkpoint configured with `APPEARANCE_POSE_WEIGHTS`. The preflight reports missing
+prerequisites without downloading weights or contacting services. It does not run inference.
+See the [first-run guide](docs/first-run.md) before expecting label or semantic search results.
+
+The requirements files share security version floors in `constraints.security.txt`; `uv.lock`
+resolves the pyproject environment, rather than pinning this CPU requirements file.
+Existing installations and container images need an update or rebuild
+to pick up the [dependency security fixes](SECURITY_UPDATES.md).
 
 The example configuration uses SQLite and disables external model services. Build the console and
 start the API:
@@ -116,21 +143,26 @@ Then open:
 For frontend development, run `npm --prefix frontend run dev`; Vite listens on port `5173` and
 proxies API calls to `http://127.0.0.1:8000` by default.
 
-Next, follow [upload, process and inspect](docs/first-run.md#upload-process-and-inspect).
+Try the bundled, credited public photograph against your own instance:
+
+```bash
+.venv/bin/python scripts/demo_walkthrough.py
+```
+
+This uploads one image, processes it, checks the stored record and verifies that a processing
+retry reuses the same crops. It does not download model weights or call external models.
+Open `/observations` to inspect the results. Detection counts vary; this is a workflow check,
+not an accuracy benchmark. See the [console tour](docs/showcase.md) for screenshots and boundaries,
+or [upload, process and inspect](docs/first-run.md#upload-process-and-inspect) for individual API calls.
 
 ## Deployment
-
-Use `bash deploy.sh` from the repository root for containers, or add `--target rtx5090` for
-the systemd profile. Prepare private configuration and offline model assets first; `--check`
-performs a read-only preflight. See the [deployment/acceptance checklist](docs/one-click-deployment.zh-CN.md)
-for supported capabilities and recovery boundaries.
-Model-only checks, reviewed offline imports, explicit downloads, licensing and index migration
-are covered by the [model deployment guide](docs/model-deployment.zh-CN.md).
 
 The existing deployment assets use a source build managed by systemd, with PostgreSQL and
 optionally Milvus managed by Docker Compose. An isolated container deployment is also available
 in [`deploy/containers/README.md`](deploy/containers/README.md), including a multi-stage application
-Dockerfile, private infrastructure, and an opt-in GPU ReID service.
+Dockerfile, private infrastructure, and an opt-in GPU ReID service. Fresh machines can use its
+one-command entry point — `bash deploy/containers/install.sh` (preflight checks, mirror defaults
+for restricted networks, offline bundles via `scripts/make_offline_bundle.sh`).
 
 See the deployment guide in [English](docs/deployment.md) or
 [简体中文](docs/deployment.zh-CN.md) for:
@@ -326,6 +358,7 @@ npm --prefix frontend run check:api
 app/                   FastAPI routes, services, models, schemas, and settings
 frontend/              Vue 3 console
 tests/                 Backend tests
+deploy/containers/     One-command container deployment (install.sh, deploy.sh, manage.sh)
 deploy/milvus/         Local Milvus Compose stack
 deploy/systemd/        Linux service templates
 deploy/agx/            Optional Jetson/AGX and model-service helpers
@@ -344,8 +377,8 @@ Further references:
 
 ## Licensing and third-party code
 
-This repository does not currently grant a project-wide open-source license. Public visibility
-allows inspection but does not by itself grant reuse rights.
+Unless otherwise noted, original SightIndex code is licensed under the [Apache License 2.0](LICENSE).
+See [LICENSE_SCOPE.md](LICENSE_SCOPE.md) for the scope and exclusions.
 
 The vendored SapiensID inference subset is separately licensed under CC BY-NC 4.0. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the license retained beside that source before

@@ -1,0 +1,16 @@
+# Patched dependency floors. Constraints do not install optional packages.
+# GitHub advisories for the image codecs, CA bundle and model toolchain.
+pillow>=13.0.0
+certifi>=2026.10.18
+filelock>=4.2.1
+onnx>=1.22.0
+setuptools>=84.1.0
+# HOG/CascadeClassifier moved out of the base OpenCV 5 wheels. Keep the existing API.
+opencv-python-headless>=4.10.0,<5
+opencv-python>=4.10.0,<5
+# CVE-2026-104851
+fsspec>=2026.6.0
+# CVE-2026-68770; retain the current major-version API.
+sentence-transformers>=5.6.0,<6
+# CVE-2026-97687, CVE-2026-97688, CVE-2026-97689
+urllib3>=2.8.0

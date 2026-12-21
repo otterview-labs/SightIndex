@@ -1,35 +1,45 @@
 # SightIndex
 
+[![Checks](https://github.com/otterview-labs/SightIndex/actions/workflows/checks.yml/badge.svg)](https://github.com/otterview-labs/SightIndex/actions/workflows/checks.yml)
+[Apache-2.0 core](LICENSE_SCOPE.md)
+
 [English](README.md) | [简体中文](README.zh-CN.md) | [首次体验](docs/first-run.zh-CN.md) | [反馈问题](https://github.com/otterview-labs/SightIndex/issues)
 
-[![License](https://img.shields.io/github/license/otterview-labs/SightIndex)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/otterview-labs/SightIndex?style=flat)](https://github.com/otterview-labs/SightIndex/stargazers)
-[![Issues](https://img.shields.io/github/issues/otterview-labs/SightIndex)](https://github.com/otterview-labs/SightIndex/issues)
+**在自己的环境里，检索图片、视频和摄像头画面。**
 
-![SightIndex 控制台截图](docs/assets/sightindex-search-5090.png)
+SightIndex 接入素材，提取原始帧与人员裁剪图，通过 Vue 控制台和 API 查看、检索。
+先用 CPU 跑通上传与检测；需要文字检索或跨镜头候选时，再接入 embedding、VLM 和 ReID 服务。
 
-SightIndex 是一个可自行托管的视觉索引与检索平台。它把图像、视频和摄像头流转换为可检索的媒体记录、人体裁剪图和结构化证据，再通过 FastAPI API 与 Vue 控制台提供检索结果。
+[看看实际界面](docs/showcase.zh-CN.md) · [跑通样例](docs/showcase.zh-CN.md#本地体验) ·
+[快速开始](#快速开始) · [部署说明](docs/deployment.zh-CN.md) · [发布流程](docs/release-process.zh-CN.md)
 
-你可以从一张图片开始，逐步接入属性标签、人脸向量、Milvus 和跨摄像头 ReID。每个结果都保留原始证据，方便人工核对和继续追踪。
+[![SightIndex 实际控制台：按已有标签检索 HOG 裁剪图](docs/assets/console-search.png)](docs/showcase.zh-CN.md)
 
-### 为什么关注 SightIndex
+*实际页面截图，使用公开 NASA 样例、SQLite 和 OpenCV HOG。输入“深色”匹配的是 CV 已提取的标签；
+未启用语义检索、人脸识别或 ReID。图片来源与使用边界见[样例说明](samples/README.md)。*
 
-- **本地部署**：媒体、元数据和模型由部署方管理，支持 SQLite、PostgreSQL 和 Milvus。
-- **从图片到视频**：支持上传图片、视频和 RTSP/HTTP 流，并保留来源与回放位置。
-- **身份候选检索**：可选 InsightFace 人脸向量与 SapiensID 人体 ReID，结果按证据展示。
-- **可解释检索**：结构化属性、视觉语义和人工反馈分开管理，方便排查误报。
-- **开放扩展**：FastAPI、Vue 3 和清晰的部署脚本便于接入自有模型与业务系统。
+仓库内置样例可以在本地运行，不需要下载模型。它通过真实 API 处理一张有来源说明的公开照片，
+再查看原图和人员裁剪图。样例不接收上传，也不执行语义、人脸或 ReID 推理。
+详见[演示部署说明](deploy/demo/README.md)
 
-项目适合用作视觉检索系统的工程底座和实验平台。识别结果是候选证据，需要结合业务授权、人工复核和现场数据评估。
+## 从哪里开始
 
-可以用它管理本地素材、查看检测出的人员裁剪图，再检索候选画面供人工核对。默认配置可体验素材上传与控制台；语义检索和跨摄像头候选检索需要另行配置模型服务与索引。
+| 先看效果 | 在本地试用 | 接入自己的系统 |
+| --- | --- | --- |
+| [界面说明](docs/showcase.zh-CN.md) | [首次体验](docs/first-run.zh-CN.md)，跑通 CPU 样例 | [核心 API](docs/api-core-functions.zh-CN.md)和[部署说明](docs/deployment.zh-CN.md) |
 
-仅对接“上传、检索、人脸库”时，请参阅 [核心接口文档](docs/api-core-functions.zh-CN.md)
-和配套的 [精简 OpenAPI](docs/openapi-core-functions.json)，其中注明了当前接口合同的参数、
-调用顺序、示例与尚未实现的能力。
+## 从素材到人工复核
 
-本仓库是实验性参考实现。人脸识别和人员重识别会处理生物特征数据。请仅在具备合法依据、
-适当同意、访问控制、留存期限和人工复核机制的情况下部署这些功能。
+1. **接入素材**：图片、视频文件或 RTSP/HTTP 视频流。
+2. **查看结果**：原始帧、人员裁剪图，以及裁剪图上实际已有的属性。
+3. **检索候选**：按已有标签匹配，或通过另行配置的语义、ReID 索引查找候选。
+4. **核对原始证据**：视频产生的记录可以按保存的时间偏移打开源视频；上传的静态图片没有源视频。
+
+本项目是实验性参考实现。检索结果需人工核验，相似度不能证明身份或跨镜头连续轨迹。
+使用生物特征功能时，请具备适当的合法依据、同意、访问控制与留存期限。
+
+仅对接“上传、检索、人脸库”时，请参阅[核心接口文档](docs/api-core-functions.zh-CN.md)
+和配套的[精简 OpenAPI](docs/openapi-core-functions.json)，其中注明部署版本、调用顺序与尚未实现的能力。
 
 ## 包含内容
 
@@ -48,8 +58,8 @@ SightIndex 返回排序后的证据和置信度元数据。ReID 结果只是候�
 ### 问图检索的两种模式
 
 默认配置保留“严格标签匹配”，只查已解析的标签；属性为空时不会命中。
-配置支持图文同空间的视觉 embedding、独立 Milvus 视觉集合并回填历史索引后，可设置
-`SEMANTIC_SEARCH_ENABLED=true`，让页面默认使用“视觉语义候选（需核验）”。
+配置 Qwen 图文 embedding、独立 Milvus 视觉集合并回填历史索引后，可设置
+`SEMANTIC_SEARCH_ENABLED=true`，让页面默认使用“Qwen 语义候选（需核验）”。
 该模式调用独立的 `/api/search/semantic/person-crops`，不改变原标签检索语义。
 返回的相似度不是准确率，颜色、性别等条件仍需核验，结果不用于自动关联人员身份。
 页面显示索引覆盖、属性覆盖及增量索引开关；模型或索引故障显示错误而非空匹配。
@@ -61,7 +71,7 @@ SightIndex 返回排序后的证据和置信度元数据。ReID 结果只是候�
 | --- | --- |
 | 上传图片，查看素材记录 | 默认 SQLite 配置 |
 | 处理图片，查看检测出的人员 | 默认 OpenCV HOG 检测器，结果取决于图片 |
-| 按解析后的属性检索 | 配置 VLM 并解析裁剪图，默认配置没有解析属性 |
+| 按已有标签检索 | CV 色调处理需本地姿态模型权重才能产生基础外观标签；更丰富的属性需配置 VLM |
 | 用文字描述检索候选画面 | 语义 embedding、Milvus 与已建立的索引 |
 | 比较不同摄像头的人员候选 | 可选 ReID 服务与索引，结果需人工核验 |
 
@@ -87,9 +97,10 @@ API 进程还负责视频流捕获线程和向量索引队列。除非已将这�
 
 前置条件：
 
-- Python 3.11 或更高版本。
+- Python 3.11 或 3.12。可选的 InsightFace 环境仍依赖 NumPy 1.x。
 - 锁定的前端工具链需要 Node.js 22.18 或更高版本。
-- 用于构建 Python 原生依赖的 C/C++ 编译工具链。
+- 默认 CPU 流程在支持的平台使用预编译 Python 包；可选模型运行时可能需要 C/C++
+  编译工具链和对应平台的安装步骤。
 
 克隆公开仓库并创建本地环境：
 
@@ -98,9 +109,19 @@ git clone https://github.com/otterview-labs/SightIndex.git
 cd SightIndex
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -r requirements.dev.txt
+.venv/bin/python -m pip install -r requirements.cpu.txt
 cp .env.example .env
+.venv/bin/python -m app.preflight
 ```
+
+CPU 入口使用 SQLite + OpenCV HOG，不安装 Torch、InsightFace 或 Milvus 客户端。
+HOG 用于检测人员；CV 衣着标签还需要可选的 Ultralytics 运行时和本地姿态权重，
+通过 `APPEARANCE_POSE_WEIGHTS` 指定。预检会提示缺失项，不下载权重、不访问外部服务，
+也不会执行模型推理。使用标签或语义检索前，请先阅读[首次体验](docs/first-run.zh-CN.md)。
+
+各 requirements 文件共用 `constraints.security.txt` 中的安全版本下限。
+`uv.lock` 解析的是 pyproject 环境，并不是这份 CPU requirements 的锁文件。
+已安装的环境需要更新依赖，容器需要重新构建，才能应用[依赖安全修复](SECURITY_UPDATES.md)。
 
 示例配置使用 SQLite，并禁用外部模型服务。构建控制台并启动 API：
 
@@ -127,14 +148,18 @@ API 请求代理到 `http://127.0.0.1:8000`。
 
 接下来按[首次体验](docs/first-run.zh-CN.md#上传处理和查看结果)完成图片上传与处理。
 
-## 部署
+仓库附带一张注明来源的公开图片，可在自己的实例上运行：
 
-统一入口为项目根目录的 `bash deploy.sh`，默认容器方案；
-`bash deploy.sh --target rtx5090` 使用 RTX 5090 systemd 方案。模型与私密配置须提前准备，
-可以先运行 `--check` 做不改动服务的预检。完整流程和验收边界见
-[一键部署与验收](docs/one-click-deployment.zh-CN.md)。
-模型也纳入统一入口：支持只读核验、已审查离线包导入及显式下载；版本、授权、
-人脸完整包、ReID 预处理和索引迁移见[模型部署说明](docs/model-deployment.zh-CN.md)。
+```bash
+.venv/bin/python scripts/demo_walkthrough.py
+```
+
+脚本上传一张图片、执行检测、查询素材记录，并检查重复处理是否复用裁剪。
+不下载模型，不调用外部模型服务。打开 `/observations` 查看结果。
+检测数量会随模型与版本变化，这条流程用于验证操作，不是准确率测试。
+界面与步骤见[实际界面与样例](docs/showcase.zh-CN.md)。
+
+## 部署
 
 原有部署资源采用由 systemd 管理的源码构建方式，并通过 Docker Compose 管理
 PostgreSQL 和可选的 Milvus。另提供[独立镜像部署入口](deploy/containers/README.md)，
@@ -313,7 +338,6 @@ scripts/               维护、导入、模型与诊断工具
 更多参考资料：
 
 - [视觉模型 API](docs/visual-ai-apis.md)
-- [FocusAI 改造清单与验证进度](docs/FocusAI与SightIndex功能改造清单.md)
 - [跨摄像头 ReID 设计](docs/cross-camera-reid.md)
 - [ReID 操作演示与校准](docs/reid-walkthrough-calibration.md)
 - [多模态检索说明](docs/multimodal-retrieval/README.md)
@@ -321,7 +345,8 @@ scripts/               维护、导入、模型与诊断工具
 
 ## 许可证与第三方代码
 
-本仓库目前没有授予覆盖整个项目的开源许可证。公开可见仅允许查看，本身并不授予复用权利。
+除另有说明的文件外，SightIndex 原创代码采用 [Apache License 2.0](LICENSE)。
+详细适用范围见 [LICENSE_SCOPE.md](LICENSE_SCOPE.md)。
 
 仓库内的 SapiensID 推理子集单独采用 CC BY-NC 4.0 许可证。在使用或再分发它之前，请阅读
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 以及该源码旁保留的许可证。模型权重可能受
