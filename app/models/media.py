@@ -2,7 +2,18 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
@@ -47,6 +58,42 @@ class Image(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    # Legacy upload metadata remains nullable so existing rows and stream frames keep working.
+    # The upload API still accepts these values and the ORM must retain them on new images.
+    video_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    video_offset_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    crop_reason: Mapped[dict[str, Any] | None] = mapped_column(json_type(), nullable=True)
+    folderid: Mapped[str | None] = mapped_column(String, nullable=True)
+    typenum: Mapped[str | None] = mapped_column(String, nullable=True)
+    original_file_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    image_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    image_tags: Mapped[list["ImageTag"]] = relationship(
+        back_populates="image", cascade="all, delete-orphan"
+    )
+
+    @property
+    def tags(self) -> list[str]:
+        return [tag.name for tag in self.image_tags]
+
+
+class ImageTag(Base):
+    """A normalized operator-assigned tag for an image."""
+
+    __tablename__ = "image_tags"
+    __table_args__ = (
+        UniqueConstraint("image_id", "name", name="uq_image_tags_image_name"),
+        Index("ix_image_tags_name_image", "name", "image_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    image_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("images.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    image: Mapped[Image] = relationship(back_populates="image_tags")
 
 
 class PersonCrop(Base):
@@ -116,6 +163,10 @@ class PersonObservationIndex(Base):
     location_name: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     image_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Denormalized from Image so search and observation responses avoid a second image query.
+    source_video_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    video_offset_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    crop_reason: Mapped[dict[str, Any] | None] = mapped_column(json_type(), nullable=True)
     crop_url: Mapped[str | None] = mapped_column(String, nullable=True)
     thumbnail_url: Mapped[str | None] = mapped_column(String, nullable=True)
     bbox: Mapped[dict[str, Any] | None] = mapped_column(json_type(), nullable=True)

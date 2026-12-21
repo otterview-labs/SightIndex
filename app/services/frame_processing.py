@@ -451,13 +451,165 @@ class FrameProcessingService:
         complete = [item for item in kept if not fragment(item)]
         return complete or kept
 
+    def tracking_filter_detections(
+        self,
+        detections: list[Detection],
+        frame_width: int | None = None,
+        frame_height: int | None = None,
+    ) -> list[Detection]:
+        """Keep a looser set of detections for tracking and line-crossing decisions."""
+
+        return [
+            detection
+            for detection in detections
+            if self._is_trackable_detection(detection, frame_width, frame_height)
+        ]
+
+    def is_trackable_detection(
+        self,
+        detection: Detection,
+        frame_width: int | None = None,
+        frame_height: int | None = None,
+    ) -> bool:
+        return self._is_trackable_detection(detection, frame_width, frame_height)
+
+    def storable_crossings(
+        self,
+        tracking_detections: list[Detection],
+        crossing_indices: list[int],
+        frame_width: int | None = None,
+        frame_height: int | None = None,
+    ) -> tuple[list[Detection], list[int]]:
+        pairs = [
+            (index, tracking_detections[index])
+            for index in crossing_indices
+            if 0 <= index < len(tracking_detections)
+            and self._is_quality_detection(tracking_detections[index], frame_width, frame_height)
+        ]
+        return [detection for _, detection in pairs], [index for index, _ in pairs]
+
+    def _is_trackable_detection(
+        self,
+        detection: Detection,
+        frame_width: int | None = None,
+        frame_height: int | None = None,
+    ) -> bool:
+        if detection.confidence < self.settings.tracking_min_confidence:
+            return False
+        bbox = detection.bbox
+        width = int(bbox.get("width", 0) or 0)
+        height = int(bbox.get("height", 0) or 0)
+        if width <= 0 or height <= 0:
+            return False
+        if (
+            self.settings.tracking_require_whole_body
+            and frame_width
+            and frame_height
+            and self._touches_frame_edge(bbox, width, height, frame_width, frame_height)
+        ):
+            return False
+        return True
+
+    def _record_crop_reason(self, image: Image, reason: dict[str, Any] | None) -> None:
+        image.crop_reason = reason
+        try:
+            self.db.add(image)
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            logger.debug("could not persist crop diagnostics", exc_info=True)
+
+    def _quality_rejection_reason(
+        self,
+        detection: Detection,
+        frame_width: int | None = None,
+        frame_height: int | None = None,
+    ) -> str | None:
+        bbox = detection.bbox
+        width = int(bbox.get("width", 0) or 0)
+        height = int(bbox.get("height", 0) or 0)
+        if detection.label != "person":
+            return "not_person"
+        if detection.confidence < self.settings.person_crop_min_confidence:
+            return "below_min_confidence"
+        if width < self.settings.person_crop_min_bbox_width or height < self.settings.person_crop_min_bbox_height:
+            return "too_small"
+        if (
+            self.settings.person_crop_require_whole_body
+            and frame_width
+            and frame_height
+            and self._touches_frame_edge(bbox, width, height, frame_width, frame_height)
+        ):
+            return "touches_frame_edge"
+        return None
+
+    def _edge_gaps_px(self, bbox: dict[str, Any], frame_width: int, frame_height: int) -> dict[str, int]:
+        x = int(bbox.get("x", 0) or 0)
+        y = int(bbox.get("y", 0) or 0)
+        width = int(bbox.get("width", 0) or 0)
+        height = int(bbox.get("height", 0) or 0)
+        return {
+            "left": x,
+            "top": y,
+            "right": frame_width - (x + width),
+            "bottom": frame_height - (y + height),
+        }
+
+    def _crop_diagnostics(
+        self,
+        raw_detections: list[Detection],
+        image_detections: list[Detection],
+        frame_width: int | None,
+        frame_height: int | None,
+    ) -> dict[str, Any] | None:
+        if image_detections:
+            return None
+        thresholds = {
+            "min_confidence": self.settings.person_crop_min_confidence,
+            "min_bbox_width": self.settings.person_crop_min_bbox_width,
+            "min_bbox_height": self.settings.person_crop_min_bbox_height,
+            "require_whole_body": self.settings.person_crop_require_whole_body,
+            "edge_margin": self.settings.person_crop_edge_margin,
+        }
+        if not raw_detections:
+            return {"reason": "no_raw_detections", "raw_total": 0, "thresholds": thresholds}
+        rejected: dict[str, int] = {}
+        samples: list[dict[str, Any]] = []
+        for detection in raw_detections:
+            rule = self._quality_rejection_reason(detection, frame_width, frame_height)
+            if rule is None:
+                continue
+            rejected[rule] = rejected.get(rule, 0) + 1
+            if len(samples) < 3:
+                sample: dict[str, Any] = {
+                    "bbox": detection.bbox,
+                    "confidence": detection.confidence,
+                    "rejected_by": rule,
+                }
+                if rule == "touches_frame_edge" and frame_width and frame_height:
+                    sample["edge_gaps_px"] = self._edge_gaps_px(
+                        detection.bbox, frame_width, frame_height
+                    )
+                samples.append(sample)
+        return {
+            "reason": "quality_filtered",
+            "raw_total": len(raw_detections),
+            "kept": 0,
+            "rejected": rejected,
+            "samples": samples,
+            "frame": {"width": frame_width, "height": frame_height},
+            "thresholds": thresholds,
+        }
+
     def process_image(
         self,
         image: Image,
         detections: list[Detection] | None = None,
+        force: bool = False,
     ) -> list[PersonCrop]:
         image_path = self._resolve_data_url(image.image_url)
         if image_path is None or not image_path.exists():
+            self._record_crop_reason(image, {"reason": "source_missing"})
             return []
         original_thumbnail_url = image.thumbnail_url
         annotated_url: str | None = None
@@ -481,13 +633,20 @@ class FrameProcessingService:
                     .order_by(PersonCrop.created_at, PersonCrop.id)
                 )
             )
-            if image.processed_at is not None or existing:
+            if existing:
                 image.processed_at = image.processed_at or datetime.now(UTC)
                 finalize = self.db.info.get("stream_frame_finalize")
                 if finalize is not None:
                     finalize(existing)
                 self.db.commit()
                 return existing
+            if image.processed_at is not None and not force:
+                if image.crop_reason is None:
+                    image.crop_reason = {"reason": "already_processed", "reprocessable": True}
+                    self.db.add(image)
+                self.db.commit()
+                return []
+            image.crop_reason = None
             raw_detections = (
                 detections if detections is not None else self.detect_image_path(image_path)
             )
@@ -495,6 +654,9 @@ class FrameProcessingService:
             frame_width, frame_height = self._read_image_size(image.image_url)
             image_detections = self.quality_filter_detections(
                 raw_detections, frame_width, frame_height
+            )
+            image.crop_reason = self._crop_diagnostics(
+                raw_detections, image_detections, frame_width, frame_height
             )
             for detection in image_detections:
                 crop_url = self._create_crop_file(image_path, detection)
@@ -995,6 +1157,7 @@ class FrameProcessingService:
 
             stature_service = StatureService(self.db, self.settings)
             service = AppearanceAttributeService(
+                pose_weights=str(self.settings.appearance_pose_weights.expanduser()),
                 saturation_floor=self.settings.appearance_tone_saturation_floor,
                 hue_value_floor=self.settings.appearance_tone_hue_value_floor,
                 dark_ratio=self.settings.appearance_tone_dark_ratio,

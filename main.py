@@ -18,6 +18,7 @@ from app.api.upload_limits import UploadSizeLimitMiddleware
 from app.config.settings import Settings, get_settings
 from app.db.session import SessionLocal, init_db
 from app.models.media import VideoStream
+from app.public_demo import PublicDemoGuard, validate_public_demo
 from app.services.reid_timings import ReidTimingMiddleware
 from app.services.storage import InvalidUploadError, StorageService
 from app.services.stream_runtime import stream_runtime
@@ -56,8 +57,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    if settings.public_demo_read_only:
+        validate_public_demo(settings)
     StorageService(settings).ensure_dirs()
-    app = FastAPI(title=settings.app_name, lifespan=lifespan)
+    app = FastAPI(
+        title=settings.app_name,
+        lifespan=lifespan,
+        docs_url=None if settings.public_demo_read_only else "/docs",
+        redoc_url=None if settings.public_demo_read_only else "/redoc",
+        openapi_url=None if settings.public_demo_read_only else "/openapi.json",
+    )
     app.add_middleware(UploadSizeLimitMiddleware, settings=settings)
     app.add_middleware(ReidTimingMiddleware)
 
@@ -74,6 +83,8 @@ def create_app() -> FastAPI:
     )
     if settings.app_basic_auth_username and settings.app_basic_auth_password:
         app.middleware("http")(_basic_auth_middleware(settings))
+    if settings.public_demo_read_only:
+        app.add_middleware(PublicDemoGuard)
     app.include_router(api_router)
     app.include_router(openai_compatible_router)
     app.include_router(scene_summary_router)

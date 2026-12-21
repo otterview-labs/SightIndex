@@ -630,6 +630,9 @@ def test_init_db_creates_video_asset_table_and_preserves_legacy_rows(
                 None,
                 None,
                 None,
+                None,
+                None,
+                None,
             )
     finally:
         engine.dispose()

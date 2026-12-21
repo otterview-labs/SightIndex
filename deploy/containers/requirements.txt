@@ -11,7 +11,7 @@ sqlalchemy>=2.0.30,<2.1
 psycopg[binary]>=3.2,<4
 pydantic-settings>=2.4,<3
 python-multipart>=0.0.9,<1
-pymilvus>=2.5,<3.1
+pymilvus>=3.0.5,<3.1
 insightface==0.7.3
 onnxruntime>=1.23,<2
 ultralytics>=8.3,<9

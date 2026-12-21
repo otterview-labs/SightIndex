@@ -11,6 +11,8 @@ from app.models.media import Image, PersonCrop, VideoAsset
 from app.schemas.media import (
     CameraRecordingCreate,
     CameraRecordingRead,
+    ImageDeletionCounts,
+    ImageDeletionResponse,
     ImageRead,
     MediaCounts,
     PersonCropRead,
@@ -25,6 +27,7 @@ from app.schemas.media import (
 )
 from app.services.frame_processing import FrameProcessingService
 from app.services.media import MediaService
+from app.services.media_deletion import MediaDeletionService, MediaDeletionUnavailable
 from app.services.statistics import StatisticsService
 from app.services.storage import StorageService
 from app.services.stream_runtime import stream_runtime
@@ -100,6 +103,37 @@ def get_image(
     if image is None:
         raise HTTPException(status_code=404, detail="Image not found")
     return image
+
+
+@router.delete("/images/{image_id}", response_model=ImageDeletionResponse)
+def delete_image(
+    image_id: uuid.UUID,
+    db: DBSession,
+    settings: AppSettings,
+    dry_run: bool = Query(default=False),
+    delete_files: bool = Query(default=True),
+    reason: str | None = Query(default=None, max_length=200),
+) -> ImageDeletionResponse:
+    """Delete one image together with its derived rows, vectors and files."""
+
+    try:
+        result = MediaDeletionService(db, settings).delete_image(
+            image_id,
+            dry_run=dry_run,
+            delete_files=delete_files,
+            reason=reason,
+        )
+    except MediaDeletionUnavailable as exc:
+        db.rollback()
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="Image not found")
+    return ImageDeletionResponse(
+        image_id=result.image_id,
+        dry_run=result.dry_run,
+        deleted=ImageDeletionCounts(**result.counts),
+        warnings=result.warnings,
+    )
 
 
 @router.get("/person-crops", response_model=list[PersonCropRead])

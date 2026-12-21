@@ -132,6 +132,7 @@ def test_container_opt_in_settings_are_explicit_and_keep_vector_identity() -> No
         "SEMANTIC_SEARCH_ENABLED": "${SEMANTIC_SEARCH_ENABLED:-false}",
         "SEMANTIC_SEARCH_MIN_SCORE": "${SEMANTIC_SEARCH_MIN_SCORE:-0.25}",
         "SEMANTIC_SEARCH_MAX_SCOPE": "${SEMANTIC_SEARCH_MAX_SCOPE:-10000}",
+        "VECTOR_INDEX_ON_INGEST": "true",
     }
 
 

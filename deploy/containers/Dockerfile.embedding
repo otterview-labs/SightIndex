@@ -4,7 +4,7 @@ USER root
 ARG PIP_INDEX_URL=https://pypi.org/simple
 RUN python -m pip freeze > /tmp/base-constraints.txt \
     && python -m pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" \
-      -c /tmp/base-constraints.txt qwen-vl-utils==0.0.14 accelerate==1.14.0 \
+      -c /tmp/base-constraints.txt qwen-vl-utils==0.0.14 accelerate==1.16.0 \
     && python -m pip check \
     && rm /tmp/base-constraints.txt
 COPY deploy/containers/embedding_app.py deploy/containers/embedding_app.py

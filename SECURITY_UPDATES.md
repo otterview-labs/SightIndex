@@ -1,5 +1,22 @@
 # Dependency security updates
 
+## 2026-12-21
+
+This update closes the critical frontend advisory reported by GitHub and removes
+the vulnerable Python lock entries that were present in the same dependency
+resolution.
+
+| Package | Previous lock | Updated lock | Result |
+| --- | --- | --- | --- |
+| vite | 8.3.5 | 8.3.7 | Fixes [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7) |
+| filelock | 4.2.7 | 4.7.0 | Removes all filelock advisories found by OSV |
+| accelerate | 1.13.0 | 1.16.0 | Removes the vulnerable accelerate resolutions |
+| pymilvus | 3.0.0 | 3.0.5 | Drops the vulnerable transitive `orjson` lock entry |
+
+The published lockfile scan reports zero OSV findings across all 134 Python
+packages. `npm audit` reports zero frontend vulnerabilities. The repository CI
+workflow now runs both audits on every pull request and push to `main`.
+
 ## 2026-10-19
 
 This update addresses five GitHub Dependabot alerts in `uv.lock` by changing three

@@ -274,6 +274,30 @@ class VideoProcessResponse(BaseModel):
     crop_ids: list[uuid.UUID]
 
 
+class ImageDeletionCounts(BaseModel):
+    """Rows, files and vectors affected by an image deletion."""
+
+    images: int = 0
+    person_crops: int = 0
+    person_observation_index: int = 0
+    crop_face_extractions: int = 0
+    reid_match_feedback: int = 0
+    recognition_events: int = 0
+    counting_events: int = 0
+    face_embeddings: int = 0
+    vl_embeddings: int = 0
+    vector_index_jobs: int = 0
+    files: int = 0
+    milvus: dict[str, int] = Field(default_factory=dict)
+
+
+class ImageDeletionResponse(BaseModel):
+    image_id: uuid.UUID
+    dry_run: bool
+    deleted: ImageDeletionCounts
+    warnings: list[str] = Field(default_factory=list)
+
+
 class CameraRecordingCreate(BaseModel):
     camera_id: uuid.UUID
     video_url: str

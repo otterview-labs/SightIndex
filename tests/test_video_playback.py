@@ -246,6 +246,9 @@ def test_additive_migration_is_idempotent_and_preserves_existing_protection(
                 "2026-10-06 10:00:00",
                 None,
                 None,
+                None,
+                None,
+                None,
             )
             assert connection.execute(
                 text("SELECT person_id, person_id_source FROM person_crops")
