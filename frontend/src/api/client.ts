@@ -8,7 +8,6 @@ import type {
   FaceRecognitionRebuildResponse,
   FaceRecognitionResponse,
   ImageRead,
-  ImageVideoPosition,
   IndexRebuildResponse,
   ObservationIndexResponse,
   Person,
@@ -107,8 +106,6 @@ export const videos = {
       method: "POST",
       body,
     }),
-  position: (imageId: string) =>
-    api<ImageVideoPosition>(`/api/images/${encodeURIComponent(imageId)}/video-position`),
 };
 
 export const search = {

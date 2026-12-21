@@ -18,6 +18,42 @@ const source = {
   offset_seconds: 8, captured_at: "2026-10-06T12:00:08Z", reason: null,
 };
 
+function monitorPlayer(playback) {
+  const url = new URL("../src/composables/useVideoPlayer.ts", import.meta.url);
+  const js = ts.transpileModule(readFileSync(url, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const exports = {};
+  const mocks = { vue, "@/api/client": { images: { playback } } };
+  new Function("require", "exports", js)(name => mocks[name], exports);
+  return exports.useVideoPlayer();
+}
+
+test("monitor uses the verified playback URL and converts seconds to milliseconds", async () => {
+  const player = monitorPlayer(async id => ({ ...source, offset_seconds: id === "start" ? 0 : 1.25 }));
+  await player.openVideoAt({ imageId: "start" });
+  assert.equal(player.activeVideo.value.offsetMs, 0);
+  await player.openVideoAt({ imageId: "frame" });
+  assert.equal(player.activeVideo.value.offsetMs, 1250);
+  assert.equal(player.activeVideo.value.videoUrl, source.video_url);
+});
+
+test("monitor refuses unavailable or unknown positions and ignores late replies", async () => {
+  for (const override of [{ available: false }, { offset_seconds: null }, { offset_seconds: -1 }]) {
+    const player = monitorPlayer(async () => ({ ...source, ...override }));
+    await assert.rejects(player.openVideoAt({ imageId: "missing" }));
+    assert.equal(player.activeVideo.value, null);
+  }
+  let finish;
+  const player = monitorPlayer(() => new Promise(resolve => { finish = resolve; }));
+  const loading = player.openVideoAt({ imageId: "old" });
+  player.closeVideo();
+  finish(source);
+  await loading;
+  assert.equal(player.activeVideo.value, null);
+  assert.equal(player.resolvingImageId.value, "");
+});
+
 function mount(context, props = { cropId: "synthetic-crop" }, fetchPlayback = async () => source) {
   props = vue.reactive(props);
   const calls = [];

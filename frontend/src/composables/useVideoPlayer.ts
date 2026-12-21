@@ -1,6 +1,6 @@
 import { ref } from "vue";
 
-import { videos } from "@/api/client";
+import { images } from "@/api/client";
 
 export interface VideoPlayerState {
   videoUrl: string;
@@ -9,46 +9,42 @@ export interface VideoPlayerState {
   caption: string;
 }
 
-/**
- * Opens a source video at the position a frame was extracted from. Rows ingested
- * after the video-position link landed carry the exact url/offset; anything older
- * falls back to GET /api/images/{id}/video-position, which reconstructs it.
- */
+/** Resolve stored media and its verified offset through the playback API. */
 export function useVideoPlayer() {
   const activeVideo = ref<VideoPlayerState | null>(null);
   const resolvingImageId = ref("");
+  let requestId = 0;
 
   async function openVideoAt(options: {
-    imageId?: string | null;
-    videoUrl?: string | null;
-    videoOffsetMs?: number | null;
+    imageId: string;
     caption?: string;
   }) {
-    if (options.videoUrl && options.videoOffsetMs != null) {
+    const current = ++requestId;
+    resolvingImageId.value = options.imageId;
+    try {
+      const position = await images.playback(options.imageId);
+      if (current !== requestId) return;
+      const offset = position.offset_seconds;
+      if (!position.available || !position.video_url || offset == null
+          || !Number.isFinite(offset) || offset < 0) {
+        throw new Error("该画面没有可用的录像或时间位置");
+      }
       activeVideo.value = {
-        videoUrl: options.videoUrl,
-        offsetMs: options.videoOffsetMs,
+        videoUrl: position.video_url,
+        offsetMs: offset * 1000,
         exact: true,
         caption: options.caption ?? "",
       };
-      return;
-    }
-    if (!options.imageId) return;
-    resolvingImageId.value = options.imageId;
-    try {
-      const position = await videos.position(options.imageId);
-      activeVideo.value = {
-        videoUrl: position.video_url,
-        offsetMs: position.video_offset_ms,
-        exact: position.exact,
-        caption: options.caption ?? "",
-      };
+    } catch (error) {
+      if (current === requestId) throw error;
     } finally {
-      resolvingImageId.value = "";
+      if (current === requestId) resolvingImageId.value = "";
     }
   }
 
   function closeVideo() {
+    requestId++;
+    resolvingImageId.value = "";
     activeVideo.value = null;
   }
 

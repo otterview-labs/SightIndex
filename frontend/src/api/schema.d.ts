@@ -316,31 +316,11 @@ export interface paths {
         get: operations["get_image_api_images__image_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/images/{image_id}/video-position": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
         /**
-         * Get Image Video Position
-         * @description Resolve where a frame sits in its source video.
-         *
-         *     Frames ingested after the video-url columns landed carry an exact link. Older rows
-         *     fall back to the filename convention (<video-stem>_<timestamp>.jpg) plus the earliest
-         *     stored frame of the same video, which is accurate to within one sampling interval.
+         * Delete Image
+         * @description Delete one image together with its derived rows, vectors and files.
          */
-        get: operations["get_image_video_position_api_images__image_id__video_position_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
+        delete: operations["delete_image_api_images__image_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1735,12 +1715,18 @@ export interface components {
         };
         /** Body_add_person_face_api_persons__person_id__faces_post */
         Body_add_person_face_api_persons__person_id__faces_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_analyze_attributes_api_attributes_analyze_post */
         Body_analyze_attributes_api_attributes_analyze_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Object Type
@@ -1753,34 +1739,52 @@ export interface components {
         };
         /** Body_query_regions_api_reid_query_regions_post */
         Body_query_regions_api_reid_query_regions_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_recognize_face_api_face_recognize_post */
         Body_recognize_face_api_face_recognize_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_reid_search_api_reid_search_post */
         Body_reid_search_api_reid_search_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Region */
             region?: string | null;
         };
         /** Body_search_face_api_face_search_post */
         Body_search_face_api_face_search_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_image_api_images_upload_post */
         Body_upload_image_api_images_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_video_api_videos_upload_post */
         Body_upload_video_api_videos_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** CameraRecordingCreate */
@@ -2169,6 +2173,84 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * ImageDeletionCounts
+         * @description Rows, files and vectors affected by an image deletion.
+         */
+        ImageDeletionCounts: {
+            /**
+             * Images
+             * @default 0
+             */
+            images: number;
+            /**
+             * Person Crops
+             * @default 0
+             */
+            person_crops: number;
+            /**
+             * Person Observation Index
+             * @default 0
+             */
+            person_observation_index: number;
+            /**
+             * Crop Face Extractions
+             * @default 0
+             */
+            crop_face_extractions: number;
+            /**
+             * Reid Match Feedback
+             * @default 0
+             */
+            reid_match_feedback: number;
+            /**
+             * Recognition Events
+             * @default 0
+             */
+            recognition_events: number;
+            /**
+             * Counting Events
+             * @default 0
+             */
+            counting_events: number;
+            /**
+             * Face Embeddings
+             * @default 0
+             */
+            face_embeddings: number;
+            /**
+             * Vl Embeddings
+             * @default 0
+             */
+            vl_embeddings: number;
+            /**
+             * Vector Index Jobs
+             * @default 0
+             */
+            vector_index_jobs: number;
+            /**
+             * Files
+             * @default 0
+             */
+            files: number;
+            /** Milvus */
+            milvus?: {
+                [key: string]: number;
+            };
+        };
+        /** ImageDeletionResponse */
+        ImageDeletionResponse: {
+            /**
+             * Image Id
+             * Format: uuid
+             */
+            image_id: string;
+            /** Dry Run */
+            dry_run: boolean;
+            deleted: components["schemas"]["ImageDeletionCounts"];
+            /** Warnings */
+            warnings?: string[];
+        };
         /** ImageRead */
         ImageRead: {
             /**
@@ -2190,10 +2272,6 @@ export interface components {
             location_name?: string | null;
             /** Captured At */
             captured_at: string | null;
-            /** Video Url */
-            video_url?: string | null;
-            /** Video Offset Ms */
-            video_offset_ms?: number | null;
             /**
              * Created At
              * Format: date-time
@@ -2320,25 +2398,6 @@ export interface components {
              */
             image_filename?: string | null;
         };
-        /**
-         * ImageVideoPosition
-         * @description Where a frame sits inside its source video, for seek-and-play in the viewer.
-         */
-        ImageVideoPosition: {
-            /**
-             * Image Id
-             * Format: uuid
-             */
-            image_id: string;
-            /** Video Url */
-            video_url: string;
-            /** Video Offset Ms */
-            video_offset_ms: number;
-            /** Exact */
-            exact: boolean;
-            /** Source Image Url */
-            source_image_url: string;
-        };
         /** IndexRebuildResponse */
         IndexRebuildResponse: {
             /** Target */
@@ -2447,10 +2506,6 @@ export interface components {
             captured_at?: string | null;
             /** Image Url */
             image_url?: string | null;
-            /** Source Video Url */
-            source_video_url?: string | null;
-            /** Video Offset Ms */
-            video_offset_ms?: number | null;
             /** Crop Url */
             crop_url?: string | null;
             /** Thumbnail Url */
@@ -3580,10 +3635,6 @@ export interface components {
             person_id?: string | null;
             /** Person Name */
             person_name?: string | null;
-            /** Source Video Url */
-            source_video_url?: string | null;
-            /** Video Offset Ms */
-            video_offset_ms?: number | null;
             /** Attributes */
             attributes?: {
                 [key: string]: unknown;
@@ -3631,10 +3682,6 @@ export interface components {
             person_id?: string | null;
             /** Person Name */
             person_name?: string | null;
-            /** Source Video Url */
-            source_video_url?: string | null;
-            /** Video Offset Ms */
-            video_offset_ms?: number | null;
             /** Attributes */
             attributes?: {
                 [key: string]: unknown;
@@ -3712,6 +3759,16 @@ export interface components {
             total_crops: number;
             /** Indexed Crops */
             indexed_crops: number;
+            /**
+             * Total Images
+             * @default 0
+             */
+            total_images: number;
+            /**
+             * Indexed Images
+             * @default 0
+             */
+            indexed_images: number;
             /** Labeled Crops */
             labeled_crops: number;
             /** Attributes Enabled */
@@ -4992,9 +5049,13 @@ export interface operations {
             };
         };
     };
-    get_image_video_position_api_images__image_id__video_position_get: {
+    delete_image_api_images__image_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                dry_run?: boolean;
+                delete_files?: boolean;
+                reason?: string | null;
+            };
             header?: never;
             path: {
                 image_id: string;
@@ -5009,7 +5070,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ImageVideoPosition"];
+                    "application/json": components["schemas"]["ImageDeletionResponse"];
                 };
             };
             /** @description Validation Error */

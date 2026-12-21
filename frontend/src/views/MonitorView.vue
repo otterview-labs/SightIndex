@@ -63,8 +63,6 @@ function locateVideoFromCrop(crop: PersonCropRead) {
 function locateVideoFromImage(image: ImageRead) {
   openVideoAt({
     imageId: image.id,
-    videoUrl: image.video_url,
-    videoOffsetMs: image.video_offset_ms,
     caption: `${image.thumbnail_url ? "识别框" : "原帧"} ${shortId(image.id)} · ${fmtTime(image.captured_at || image.created_at) || "时间未知"}`,
   }).catch(reportLocateFailure);
 }
